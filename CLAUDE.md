@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Build & Development Commands
 
 ```bash
-npm run dev          # Start Next.js dev server (http://localhost:3000)
+npm run dev          # Start Next.js dev server (http://localhost:3417)
 npm run build        # Production build
 npm run start        # Start production server
 npm run lint         # ESLint (flat config, eslint.config.mjs)
@@ -242,7 +242,7 @@ shadcn/ui (new-york style) with Radix primitives in `components/ui/`. Dark by de
 - Anti-repetition: conductor `frequencyPenalty`/`presencePenalty` (defaults 0.4/0.3) go to Chat Completions providers and Ollama (which also gets `repeat_penalty: 1.15`); nobody else takes them. Free conversation is the primary use case, so keep default prompts conversational, not debate-flavored
 - Empty turns are never persisted: `lib/speak.ts` asks once more, then it is an error
 - Messages that look like ASCII art (`lib/ascii-art.ts` heuristic) render in monospace with preserved whitespace — never add output scrubbing/cleaning that could mangle art
-- `start_arena.bat` / `stop_arena.bat` launch/kill the dev server (user convention: every web app ships these)
+- `start_arena.bat` / `stop_arena.bat` launch/kill the dev server (user convention: every web app ships these). The port is 3417, set in `package.json` and both scripts, because 3000 belongs to too many other programs
 - Model dropdowns (persona editor, Instant Matchups) read cached lists from localStorage `models-<provider>` populated by the settings page
 - Conversation GET endpoint includes messages (`include: { messages: true }`)
 - PATCH routes whitelist allowed fields to prevent mass assignment
