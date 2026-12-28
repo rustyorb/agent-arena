@@ -336,9 +336,10 @@ agent-arena/
 │       └── validate/[provider]/…     # Connection tests
 │
 ├── components/
-│   ├── scoreboard.tsx                # Live judge scoreboard
-│   ├── chat-stats.tsx                # Analytics panel
-│   ├── navbar.tsx
+│   ├── app-frame.tsx                 # Messenger layout: list left, page right
+│   ├── sidebar.tsx                   # Conversation list
+│   ├── chat/                         # 💬 Thread, members panel, message box, faces
+│   ├── chat-stats.tsx                # Statistics
 │   └── ui/                           # shadcn/ui primitives
 │
 ├── lib/

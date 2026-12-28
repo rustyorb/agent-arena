@@ -1,0 +1,163 @@
+'use client'
+
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowDown } from 'lucide-react'
+import { Face, seatClass } from '@/components/chat/face'
+import { looksLikeAsciiArt } from '@/lib/ascii-art'
+import { ArenaMessage, CastMember, HUMAN_ID } from '@/lib/use-arena'
+import { cn } from '@/lib/utils'
+
+export interface ThreadItem extends Pick<ArenaMessage, 'id' | 'personaId' | 'personaName' | 'model' | 'content' | 'isJudge' | 'createdAt'> {
+  typing?: boolean // still being written
+}
+
+// "anthropic/claude-opus-5-5" and "org/some-model" both read as their last part
+export const shortModel = (model: string) => model.split('/').pop() || model
+
+const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+
+const dayName = (iso: string) => {
+  const day = new Date(iso).toDateString()
+  if (day === new Date().toDateString()) return 'Today'
+  if (day === new Date(Date.now() - 864e5).toDateString()) return 'Yesterday'
+  return new Date(iso).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })
+}
+
+// Members calling each other by name is what makes this read as a group, so
+// the first time a message names someone, the name takes their colour.
+function withNames(text: string, cast: CastMember[], speakerId: string): ReactNode {
+  const others = cast.filter((p) => p.id !== speakerId && p.name.trim())
+  if (others.length === 0) return text
+  const escaped = others.map((p) => p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const seen = new Set<string>()
+  return text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${escaped.join('|')})(?![\\p{L}\\p{N}])`, 'u')).map((part, i) => {
+    const seat = i % 2 ? cast.findIndex((p) => p.name === part) : -1
+    if (seat < 0 || seen.has(part)) return <Fragment key={i}>{part}</Fragment>
+    seen.add(part)
+    return <b key={i} className={cn(seatClass(seat), 'who font-semibold')}>{part}</b>
+  })
+}
+
+function Body({ item, children }: { item: ThreadItem; children: ReactNode }) {
+  if (item.typing && !item.content) {
+    return (
+      <span className="typing flex gap-1 py-1.5" aria-label={`${item.personaName} is typing`}>
+        <i className="h-2 w-2 rounded-full bg-current" /><i className="h-2 w-2 rounded-full bg-current" /><i className="h-2 w-2 rounded-full bg-current" />
+      </span>
+    )
+  }
+  if (looksLikeAsciiArt(item.content)) {
+    return <pre className="overflow-x-auto font-mono text-xs leading-tight">{item.content}</pre>
+  }
+  return <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{children}</p>
+}
+
+const Marker = ({ children }: { children: ReactNode }) => (
+  <p className="mx-auto my-3 w-fit rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{children}</p>
+)
+
+export function Thread({ items, cast, avatars, children }: {
+  items: ThreadItem[]
+  cast: CastMember[]
+  avatars: Record<string, string | null>
+  children?: ReactNode // shown after the last message
+}) {
+  const scroller = useRef<HTMLDivElement>(null)
+  const atBottom = useRef(true)
+  const [away, setAway] = useState(false)
+
+  // Follow new text only while the reader is already at the bottom
+  const last = items.at(-1)
+  useEffect(() => {
+    const el = scroller.current
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight
+  }, [items.length, last?.content.length, last?.typing])
+
+  const onScroll = () => {
+    const el = scroller.current!
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    setAway(!atBottom.current)
+  }
+  const toBottom = () => {
+    const el = scroller.current!
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }
+
+  return (
+    <div className="relative min-h-0 flex-1">
+      <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto [scrollbar-width:thin]" role="log">
+        <div className="mx-auto flex min-h-full max-w-4xl flex-col justify-end px-3 py-4 md:px-6">
+          {items.map((item, i) => {
+            const prev = items[i - 1]
+            const next = items[i + 1]
+            const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(item.createdAt).toDateString()
+            const starts = newDay || prev.personaId !== item.personaId || prev.isJudge !== item.isJudge
+            const ends = !next || next.personaId !== item.personaId || next.isJudge !== item.isJudge
+            const day = newDay && <Marker>{dayName(item.createdAt)}</Marker>
+
+            if (item.isJudge) {
+              return (
+                <Fragment key={item.id}>
+                  {day}
+                  <section className="mx-auto my-4 w-full max-w-xl rounded-2xl border bg-card px-5 py-4 text-sm leading-relaxed">
+                    <h3 className="mb-1 flex items-center gap-2 font-semibold">
+                      <span aria-hidden>{avatars[item.personaId] || '⚖️'}</span> {item.personaName}
+                    </h3>
+                    <p className="whitespace-pre-wrap text-muted-foreground">{item.content.replaceAll('**', '')}</p>
+                  </section>
+                </Fragment>
+              )
+            }
+
+            if (item.personaId === HUMAN_ID) {
+              return (
+                <Fragment key={item.id}>
+                  {day}
+                  <div className={cn('flex justify-end', starts ? 'mt-3' : 'mt-1')}>
+                    <div className={cn('max-w-[82%] rounded-2xl bg-primary px-3.5 py-2 text-[15px] leading-relaxed text-primary-foreground md:max-w-[70%]', ends && 'rounded-br-md')}>
+                      <Body item={item}>{withNames(item.content, [], HUMAN_ID)}</Body>
+                      <time className="mt-0.5 block text-right text-[11px] opacity-80">{time(item.createdAt)}</time>
+                    </div>
+                  </div>
+                </Fragment>
+              )
+            }
+
+            const seat = cast.findIndex((p) => p.id === item.personaId)
+            return (
+              <Fragment key={item.id}>
+                {day}
+                <div className={cn(seatClass(seat), 'flex items-end gap-2', starts ? 'mt-3' : 'mt-1')}>
+                  {ends ? <Face avatar={avatars[item.personaId]} seat={seat} /> : <span className="w-9 shrink-0" />}
+                  <div className={cn('bubble min-w-0 max-w-[82%] rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed md:max-w-[74%]', ends && 'rounded-bl-md')}>
+                    {starts && (
+                      <div className="flex items-baseline gap-2">
+                        <span className="who font-semibold">{item.personaName}</span>
+                        <span className="truncate text-xs text-muted-foreground">{shortModel(item.model)}</span>
+                      </div>
+                    )}
+                    <Body item={item}>{withNames(item.content, cast, item.personaId)}</Body>
+                    {!item.typing && (
+                      <time className="mt-0.5 block text-right text-[11px] text-muted-foreground">{time(item.createdAt)}</time>
+                    )}
+                  </div>
+                </div>
+              </Fragment>
+            )
+          })}
+          {children}
+        </div>
+      </div>
+      {away && (
+        <button
+          type="button" onClick={toBottom} aria-label="Jump to the latest message"
+          className="absolute bottom-4 right-5 grid h-10 w-10 place-items-center rounded-full border bg-popover shadow-lg hover:bg-accent"
+        >
+          <ArrowDown className="h-5 w-5" />
+        </button>
+      )}
+    </div>
+  )
+}
+
+export { Marker }

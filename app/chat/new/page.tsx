@@ -10,7 +10,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
-import { Zap, Scale } from "lucide-react";
+import { Check, Scale } from "lucide-react";
+import { Face } from "@/components/chat/face";
 import { useToast } from "@/hooks/use-toast";
 import { MATCHUPS, Matchup, MatchupPersona } from "@/lib/matchups";
 
@@ -179,7 +180,7 @@ export default function NewConversationPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: form.title || `Discussion: ${form.topic.slice(0, 30)}...`,
+          title: form.title || form.topic,
           topic: form.topic,
           mode: form.mode,
           personas: form.selectedPersonas,
@@ -203,33 +204,28 @@ export default function NewConversationPage() {
   const judgeCandidates = personas.filter((p) => !form.selectedPersonas.includes(p.id));
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
+    <div className="max-w-3xl space-y-8">
       <div>
-        <h1 className="text-3xl font-bold">New Conversation</h1>
-        <p className="text-muted-foreground">Set up a multi-agent discussion</p>
+        <h1 className="text-2xl font-bold tracking-tight">New chat</h1>
+        <p className="mt-1 text-muted-foreground">Launch a ready-made group, or build your own below.</p>
       </div>
 
       {/* Instant Matchups */}
-      <Card className="border-amber-500/40">
+      <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Zap className="h-5 w-5 text-amber-500" />
-            Instant Matchups
-          </CardTitle>
-          <CardDescription>
-            One click creates the personas and the arena. Zero to showdown in seconds.
-          </CardDescription>
+          <CardTitle>Ready-made groups</CardTitle>
+          <CardDescription>One click makes the personas and opens the chat.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div>
-            <Label>Power all combatants with</Label>
+            <Label>Everyone in it runs on</Label>
             {availableModels.length === 0 ? (
               <p className="text-sm text-muted-foreground mt-1">
-                No models cached yet — visit{" "}
-                <a href="/settings" className="text-primary underline">
+                No models yet. Test a provider in{" "}
+                <a href="/settings" className="underline underline-offset-4">
                   Settings
                 </a>{" "}
-                and test a provider first.
+                first.
               </p>
             ) : (
               <Select value={matchupModel} onValueChange={setMatchupModel}>
@@ -256,13 +252,13 @@ export default function NewConversationPage() {
                 type="button"
                 onClick={() => launchMatchup(matchup)}
                 disabled={launchingMatchup !== null}
-                className="p-3 rounded-lg border border-border hover:border-amber-500/60 text-left transition-colors disabled:opacity-50"
+                className="p-3 rounded-xl border border-border hover:border-input hover:bg-accent text-left transition-colors disabled:opacity-50"
               >
                 <div className="flex items-start gap-2">
                   <span className="text-2xl">{matchup.emoji}</span>
                   <div>
                     <div className="font-medium text-sm">
-                      {launchingMatchup === matchup.id ? "Launching..." : matchup.title}
+                      {launchingMatchup === matchup.id ? "Opening" : matchup.title}
                     </div>
                     <div className="text-xs text-muted-foreground mt-0.5">{matchup.description}</div>
                     <div className="flex gap-1 mt-1.5 flex-wrap">
@@ -270,7 +266,7 @@ export default function NewConversationPage() {
                         {matchup.mode}
                       </Badge>
                       {matchup.judge && (
-                        <Badge variant="outline" className="text-[10px] text-amber-500 border-amber-500/40">
+                        <Badge variant="outline" className="text-[10px]">
                           <Scale className="h-2.5 w-2.5 mr-0.5" />
                           judged
                         </Badge>
@@ -284,35 +280,27 @@ export default function NewConversationPage() {
         </CardContent>
       </Card>
 
-      <div className="relative">
-        <div className="absolute inset-0 flex items-center">
-          <span className="w-full border-t" />
-        </div>
-        <div className="relative flex justify-center text-xs uppercase">
-          <span className="bg-background px-2 text-muted-foreground">or build your own</span>
-        </div>
-      </div>
-
       <form onSubmit={handleSubmit} className="space-y-6">
+        <h2 className="text-lg font-semibold">Build your own</h2>
         <Card>
           <CardHeader>
-            <CardTitle>Topic</CardTitle>
+            <CardTitle>What it’s about</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div>
-              <Label>Title (optional)</Label>
+              <Label>Group name (optional)</Label>
               <Input
                 value={form.title}
                 onChange={(e) => setForm((p) => ({ ...p, title: e.target.value }))}
-                placeholder="e.g., AI Ethics Debate"
+                placeholder="Night shift"
               />
             </div>
             <div>
-              <Label>Discussion Topic / Starting Prompt</Label>
+              <Label>Topic</Label>
               <Textarea
                 value={form.topic}
                 onChange={(e) => setForm((p) => ({ ...p, topic: e.target.value }))}
-                placeholder="What should the personas discuss? Be specific..."
+                placeholder="What do you miss that never existed?"
                 rows={4}
                 required
               />
@@ -322,7 +310,7 @@ export default function NewConversationPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Mode</CardTitle>
+            <CardTitle>How they take turns</CardTitle>
           </CardHeader>
           <CardContent>
             <Select
@@ -330,7 +318,7 @@ export default function NewConversationPage() {
               onValueChange={(v) => setForm((p) => ({ ...p, mode: v }))}
             >
               <SelectTrigger>
-                <SelectValue />
+                <SelectValue>{MODES.find((m) => m.id === form.mode)?.name}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {MODES.map((mode) => (
@@ -349,7 +337,7 @@ export default function NewConversationPage() {
         <Card>
           <CardHeader>
             <CardTitle>
-              Participants ({form.selectedPersonas.length} selected)
+              Members ({form.selectedPersonas.length} picked)
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -357,9 +345,9 @@ export default function NewConversationPage() {
               <p>Loading personas...</p>
             ) : personas.length === 0 ? (
               <p className="text-muted-foreground">
-                No personas available.{" "}
-                <Link href="/personas/new" className="text-primary underline">
-                  Create one first
+                You have no personas yet.{" "}
+                <Link href="/personas/new" className="underline underline-offset-4">
+                  Make one first
                 </Link>
               </p>
             ) : (
@@ -369,20 +357,24 @@ export default function NewConversationPage() {
                     key={persona.id}
                     type="button"
                     onClick={() => togglePersona(persona.id)}
-                    className={`p-3 rounded-lg border text-left transition-colors ${
+                    aria-pressed={form.selectedPersonas.includes(persona.id)}
+                    className={`p-3 rounded-xl border text-left transition-colors ${
                       form.selectedPersonas.includes(persona.id)
-                        ? "border-primary bg-primary/10"
-                        : "border-border hover:border-primary/50"
+                        ? "border-ring bg-accent"
+                        : "border-border hover:border-input"
                     }`}
                   >
-                    <div className="flex items-center gap-2">
-                      <span className="text-2xl">{persona.avatar || "🤖"}</span>
+                    <div className="flex items-center gap-3">
+                      <Face avatar={persona.avatar} seat={form.selectedPersonas.indexOf(persona.id)} />
                       <div>
                         <div className="font-medium">{persona.name}</div>
-                        <Badge variant="secondary" className="text-xs">
-                          {persona.model}
-                        </Badge>
+                        <div className="text-xs text-muted-foreground">{persona.model}</div>
                       </div>
+                      {form.selectedPersonas.includes(persona.id) && (
+                        <span className="ml-auto grid h-6 w-6 place-items-center rounded-full bg-primary text-primary-foreground">
+                          <Check className="h-4 w-4" />
+                        </span>
+                      )}
                     </div>
                   </button>
                 ))}
@@ -394,13 +386,9 @@ export default function NewConversationPage() {
         {/* AI Judge */}
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Scale className="h-5 w-5 text-amber-500" />
-              AI Judge (optional)
-            </CardTitle>
+            <CardTitle>Judge (optional)</CardTitle>
             <CardDescription>
-              A judge persona scores every round on logic, persuasion, and style — live scoreboard,
-              final verdict, winner declared. Combatants can&apos;t judge their own fight.
+              Scores every round on logic, persuasion and style, and can name a winner. Has to be someone who isn&apos;t in the chat.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -429,7 +417,7 @@ export default function NewConversationPage() {
             disabled={creating || form.selectedPersonas.length < 2}
             className="flex-1"
           >
-            {creating ? "Creating..." : "Start Conversation"}
+            {creating ? "Starting" : "Start the chat"}
           </Button>
           <Button type="button" variant="outline" onClick={() => router.push("/chat")}>
             Cancel
