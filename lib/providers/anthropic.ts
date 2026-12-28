@@ -1,12 +1,18 @@
 import { AIProvider, Model, ChatConfig } from "./types";
+import { postDroppingRejected, thinkingTokenBudget } from "./http";
 
-const ANTHROPIC_MODELS = [
-  { id: "claude-3-5-sonnet-20241022", name: "Claude 3.5 Sonnet" },
-  { id: "claude-3-5-haiku-20241022", name: "Claude 3.5 Haiku" },
-  { id: "claude-3-opus-20240229", name: "Claude 3 Opus" },
-  { id: "claude-3-sonnet-20240229", name: "Claude 3 Sonnet" },
-  { id: "claude-3-haiku-20240307", name: "Claude 3 Haiku" },
-];
+// Used only when GET /models can't be reached (or there's no key yet)
+const FALLBACK_MODELS = [
+  { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5" },
+  { id: "claude-fable-5-2", name: "Claude Fable 5.2" },
+].map((m): Model => ({ ...m, provider: "anthropic" }));
+
+const authHeaders = (key: string) => ({
+  "x-api-key": key,
+  "anthropic-version": "2023-06-01",
+});
 
 export const anthropic: AIProvider = {
   name: "Anthropic",
@@ -16,30 +22,27 @@ export const anthropic: AIProvider = {
 
   async validateKey(key: string): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/messages`, {
-        method: "POST",
-        headers: {
-          "x-api-key": key,
-          "anthropic-version": "2023-06-01",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model: "claude-3-haiku-20240307",
-          max_tokens: 1,
-          messages: [{ role: "user", content: "hi" }],
-        }),
-      });
-      return res.ok || res.status === 400; // 400 means key is valid but request is bad
+      const res = await fetch(`${this.baseUrl}/models`, { headers: authHeaders(key) });
+      return res.ok;
     } catch {
       return false;
     }
   },
 
-  async fetchModels(): Promise<Model[]> {
-    return ANTHROPIC_MODELS.map((m) => ({
-      ...m,
-      provider: "anthropic",
-    }));
+  async fetchModels(key?: string): Promise<Model[]> {
+    if (!key) return FALLBACK_MODELS;
+    try {
+      const res = await fetch(`${this.baseUrl}/models?limit=1000`, { headers: authHeaders(key) });
+      if (!res.ok) return FALLBACK_MODELS;
+      const data = await res.json();
+      return (data.data || []).map((m: any) => ({
+        id: m.id,
+        name: m.display_name || m.id,
+        provider: "anthropic",
+      }));
+    } catch {
+      return FALLBACK_MODELS;
+    }
   },
 
   async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<string> {
@@ -49,26 +52,25 @@ export const anthropic: AIProvider = {
     const systemMsg = config.messages.find((m) => m.role === "system");
     const otherMsgs = config.messages.filter((m) => m.role !== "system");
 
-    const res = await fetch(`${this.baseUrl}/messages`, {
-      method: "POST",
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    // Current models think by default and reject sampling params, so no
+    // temperature here. Older ones (Haiku 4.5) reject `effort` instead.
+    const res = await postDroppingRejected(
+      "Anthropic",
+      `${this.baseUrl}/messages`,
+      authHeaders(apiKey),
+      {
         model: config.model,
-        max_tokens: config.maxTokens ?? 1024,
+        max_tokens: thinkingTokenBudget(config.maxTokens),
+        output_config: { effort: "low" },
         ...(systemMsg && { system: systemMsg.content }),
         messages: otherMsgs.map((m) => ({
           role: m.role === "assistant" ? "assistant" : "user",
           content: m.content,
         })),
         stream: true,
-      }),
-    });
-
-    if (!res.ok) throw new Error(`Anthropic error: ${res.status}`);
+      },
+      { output_config: /output_config|effort/i }
+    );
     if (!res.body) throw new Error("No response body");
 
     const reader = res.body.getReader();

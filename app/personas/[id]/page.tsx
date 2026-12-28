@@ -67,7 +67,7 @@ export default function PersonaEditorPage() {
     temperature: 0.7,
     maxTokens: 1024,
     provider: 'openai',
-    model: 'gpt-4o',
+    model: 'gpt-6.2-sol',
   })
 
   const [availableModels, setAvailableModels] = useState<Array<{ provider: string; models: any[] }>>([])
@@ -407,7 +407,9 @@ export default function PersonaEditorPage() {
                     className="w-full"
                   />
                   <p className="text-xs text-muted-foreground">
-                    Higher = more creative, Lower = more focused
+                    {form.provider === 'anthropic'
+                      ? 'Ignored for Claude: current models no longer take a temperature'
+                      : 'Higher = more creative, Lower = more focused'}
                   </p>
                 </div>
 

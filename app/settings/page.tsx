@@ -16,6 +16,7 @@ interface ProviderConfig {
   id: string;
   name: string;
   requiresKey: boolean;
+  optionalKey?: boolean; // takes a key, works without one
   status: ProviderStatus;
   key: string;
   url: string;
@@ -47,7 +48,7 @@ const INITIAL_PROVIDERS: ProviderConfig[] = [
   { id: "anthropic", name: "Anthropic", requiresKey: true },
   { id: "openai", name: "OpenAI", requiresKey: true },
   { id: "xai", name: "X.AI (Grok)", requiresKey: true },
-  { id: "openclaw", name: "OpenClaw", requiresKey: true },
+  { id: "openclaw", name: "OpenClaw", requiresKey: false, optionalKey: true },
   { id: "lmstudio", name: "LM Studio", requiresKey: false },
   { id: "ollama", name: "Ollama", requiresKey: false },
 ].map((p) => ({
@@ -86,6 +87,7 @@ export default function SettingsPage() {
       defaultUrl: c.url,
       modelCount: 0,
       isCustom: true,
+      optionalKey: true,
     }));
 
     setProviders([
@@ -238,6 +240,7 @@ export default function SettingsPage() {
         defaultUrl: url,
         modelCount: 0,
         isCustom: true,
+        optionalKey: true,
       },
     ]);
     setNewName("");
@@ -314,11 +317,11 @@ export default function SettingsPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              {(provider.requiresKey || provider.isCustom) && (
+              {(provider.requiresKey || provider.optionalKey) && (
                 <div className="flex gap-2">
                   <Input
                     type={showKeys[provider.id] ? "text" : "password"}
-                    placeholder={provider.isCustom ? "API Key (optional)" : "API Key"}
+                    placeholder={provider.optionalKey ? "API Key (optional)" : "API Key"}
                     value={provider.key}
                     onChange={(e) => updateKey(provider.id, e.target.value)}
                   />

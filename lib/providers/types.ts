@@ -16,7 +16,8 @@ export interface ChatConfig {
   maxTokens?: number;
   stream?: boolean;
   // Anti-repetition sampling penalties (0-2). Applied by OpenAI-compatible
-  // providers and Ollama; ignored by providers without support (Anthropic).
+  // providers and Ollama; ignored where unsupported (Anthropic, X.AI, OpenClaw,
+  // OpenAI reasoning models).
   frequencyPenalty?: number;
   presencePenalty?: number;
 }
