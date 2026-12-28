@@ -11,7 +11,7 @@ import { HUMAN_ID, isOutsider } from "@/lib/outsiders";
 import { dollars, estimateTokens, promptCost, Usage } from "@/lib/pricing";
 import { resolveProvider } from "@/lib/providers";
 import { isLocal, providerName } from "@/lib/providers/directory";
-import { contextWindow } from "@/lib/providers/knobs";
+import { windowOf } from "@/lib/providers/knobs";
 import { countWords, splitSentences } from "@/lib/sentences";
 import { spentOn } from "@/lib/spending";
 import { settle } from "@/lib/turn";
@@ -127,10 +127,11 @@ async function labelSome(id: string, { apiKeys, apiUrls, conductor }: Access, r:
   if (provider.requiresKey && !apiKey) return refuse(`Needs your ${providerName(providerId)} key.`);
 
   const { localContext, localThinking } = resolveConductor(conductor);
-  const { price, context } = (await provider.facts?.(model, apiKey)) ?? {};
+  const facts = (await provider.facts?.(model, apiKey)) ?? {};
+  const { price } = facts;
   const config = {
     model, temperature: 0, effort: "low" as const, maxTokens: 600,
-    contextTokens: provider.requiresKey ? undefined : context ?? contextWindow(providerId, model, localContext),
+    contextTokens: provider.requiresKey ? undefined : windowOf(providerId, model, facts, localContext),
   };
   const pay = async (usage: Usage[]) => {
     const { costUsd } = settle(providerId, model, usage, price);

@@ -13,8 +13,13 @@ import { Badge } from "@/components/ui/badge";
 import { Check, Scale } from "lucide-react";
 import { Face } from "@/components/chat/face";
 import { useToast } from "@/hooks/use-toast";
-import { DIRECTORY, providerName } from "@/lib/providers/directory";
-import { MATCHUPS, Matchup, MatchupPersona } from "@/lib/matchups";
+import { CloudVsLocal } from "@/components/cloud-vs-local";
+import { MatchupCast } from "@/components/matchup-cast";
+import { ConnectedProvider, connectedModels, stored } from "@/lib/connected-models";
+import { withLive } from "@/lib/local-models";
+import { CLOUD_VS_LOCAL, MATCHUPS, Matchup, MatchupPersona } from "@/lib/matchups";
+import { cloudOnly, Pick } from "@/lib/pick-models";
+import { useLocalServers } from "@/lib/use-local-servers";
 
 interface Persona {
   id: string;
@@ -47,8 +52,11 @@ export default function NewConversationPage() {
   });
 
   // Instant Matchups state
-  const [availableModels, setAvailableModels] = useState<Array<{ provider: string; models: any[] }>>([]);
-  const [matchupModel, setMatchupModel] = useState("");
+  const [connected, setConnected] = useState<ConnectedProvider[]>([]);
+  const [cloud, setCloud] = useState<ConnectedProvider[]>([]);
+  const [servers] = useLocalServers();
+  const availableModels = withLive(connected, servers);
+  const [opened, setOpened] = useState<Matchup | null>(null);
   const [launchingMatchup, setLaunchingMatchup] = useState<string | null>(null);
 
   useEffect(() => {
@@ -70,27 +78,9 @@ export default function NewConversationPage() {
 
   // Model lists cached by the settings page per provider
   const loadModels = () => {
-    const all: Array<{ provider: string; models: any[] }> = [];
-    const providerIds = DIRECTORY.map((p) => p.id);
-
-    // Include user-defined custom providers from /settings
-    try {
-      const customDefs = JSON.parse(localStorage.getItem("agent-arena-custom-providers") || "[]");
-      providerIds.push(...customDefs.map((c: { id: string }) => c.id));
-    } catch {}
-
-    for (const provider of providerIds) {
-      const stored = localStorage.getItem(`models-${provider}`);
-      if (stored) {
-        try {
-          const models = JSON.parse(stored);
-          if (Array.isArray(models) && models.length > 0) {
-            all.push({ provider, models });
-          }
-        } catch {}
-      }
-    }
-    setAvailableModels(all);
+    const all = connectedModels();
+    setConnected(all);
+    setCloud(cloudOnly(all, stored("agent-arena-keys", {})));
   };
 
   const togglePersona = (id: string) => {
@@ -104,22 +94,12 @@ export default function NewConversationPage() {
     }));
   };
 
-  // Launch a one-click matchup: create its personas + conversation, go
-  const launchMatchup = async (matchup: Matchup) => {
-    if (!matchupModel) {
-      toast({
-        title: "Pick a model",
-        description: "Select which model powers the combatants first.",
-        variant: "destructive",
-      });
-      return;
-    }
-    const [provider, ...modelParts] = matchupModel.split("::");
-    const model = modelParts.join("::");
-
+  // Make a ready-made group's personas and its chat, and go there. One pick per
+  // persona, and one for the judge at the end.
+  const launchMatchup = async (matchup: Matchup, picks: Pick[]) => {
     setLaunchingMatchup(matchup.id);
     try {
-      const createPersona = async (p: MatchupPersona) => {
+      const createPersona = async (p: MatchupPersona, pick: Pick) => {
         const res = await fetch("/api/personas", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -130,8 +110,7 @@ export default function NewConversationPage() {
             position: p.position || null,
             temperature: p.temperature,
             maxTokens: 1024,
-            provider,
-            model,
+            ...pick,
           }),
         });
         if (!res.ok) throw new Error(`Failed to create persona ${p.name}`);
@@ -139,10 +118,10 @@ export default function NewConversationPage() {
       };
 
       const combatantIds: string[] = [];
-      for (const p of matchup.personas) {
-        combatantIds.push(await createPersona(p));
+      for (const [i, p] of matchup.personas.entries()) {
+        combatantIds.push(await createPersona(p, picks[i]));
       }
-      const judgeId = matchup.judge ? await createPersona(matchup.judge) : null;
+      const judgeId = matchup.judge ? await createPersona(matchup.judge, picks[matchup.personas.length]) : null;
 
       const res = await fetch("/api/conversations", {
         method: "POST",
@@ -213,43 +192,20 @@ export default function NewConversationPage() {
       <Card>
         <CardHeader>
           <CardTitle>Ready-made groups</CardTitle>
-          <CardDescription>One click makes the personas and opens the chat.</CardDescription>
+          <CardDescription>Pick one, see who runs on what, and start.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div>
-            <Label>Everyone in it runs on</Label>
-            {availableModels.length === 0 ? (
-              <p className="text-sm text-muted-foreground mt-1">
-                No models yet. Test a provider in{" "}
-                <a href="/settings" className="underline underline-offset-4">
-                  Settings
-                </a>{" "}
-                first.
-              </p>
-            ) : (
-              <Select value={matchupModel} onValueChange={setMatchupModel}>
-                <SelectTrigger className="mt-1">
-                  <SelectValue placeholder="Select a model..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {availableModels.map(({ provider, models }) =>
-                    models.map((m: any) => (
-                      <SelectItem key={`${provider}::${m.id}`} value={`${provider}::${m.id}`}>
-                        {providerName(provider)}: {m.name || m.id}
-                      </SelectItem>
-                    ))
-                  )}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-
+          <CloudVsLocal
+            providers={availableModels} cloud={cloud} servers={servers}
+            busy={launchingMatchup === CLOUD_VS_LOCAL.id} disabled={launchingMatchup !== null}
+            onStart={(sides) => launchMatchup(CLOUD_VS_LOCAL, [sides.cloud, sides.local])}
+          />
           <div className="grid gap-3 md:grid-cols-2">
             {MATCHUPS.map((matchup) => (
               <button
                 key={matchup.id}
                 type="button"
-                onClick={() => launchMatchup(matchup)}
+                onClick={() => setOpened(matchup)}
                 disabled={launchingMatchup !== null}
                 className="p-3 rounded-xl border border-border hover:border-input hover:bg-accent text-left transition-colors disabled:opacity-50"
               >
@@ -257,7 +213,7 @@ export default function NewConversationPage() {
                   <span className="text-2xl">{matchup.emoji}</span>
                   <div>
                     <div className="font-medium text-sm">
-                      {launchingMatchup === matchup.id ? "Opening" : matchup.title}
+                      {matchup.title}
                     </div>
                     <div className="text-xs text-muted-foreground mt-0.5">{matchup.description}</div>
                     <div className="flex gap-1 mt-1.5 flex-wrap">
@@ -276,6 +232,13 @@ export default function NewConversationPage() {
               </button>
             ))}
           </div>
+          {opened && (
+            <MatchupCast
+              matchup={opened} providers={availableModels} cloud={cloud} servers={servers}
+              busy={launchingMatchup === opened.id}
+              onStart={(picks) => launchMatchup(opened, picks)} onClose={() => setOpened(null)}
+            />
+          )}
         </CardContent>
       </Card>
 

@@ -1,5 +1,7 @@
+import { canThink } from "@/lib/local-models";
 import { streamCompletions } from "./completions";
 import { compatEffort } from "./compat";
+import { askLmStudio, lmStudioModels, thinkFor } from "./local";
 import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
 
 export const lmstudio: AIProvider = {
@@ -22,17 +24,31 @@ export const lmstudio: AIProvider = {
       const res = await fetch(`${this.baseUrl}/models`);
       if (!res.ok) return [];
       const data = await res.json();
-      return (data.data || []).map((m: any) => ({
-        id: m.id,
-        name: m.id,
-        provider: "lmstudio",
-      }));
+      const known = await lmStudioModels(this.baseUrl).catch(() => []);
+      return (data.data || [])
+        .filter((m: any) => known.find((k) => k.id === m.id)?.chats !== false)
+        .map((m: any) => ({ id: m.id, name: m.id, provider: "lmstudio" }));
     } catch {
       return [];
     }
   },
 
+  facts(model: string) {
+    return askLmStudio(this.baseUrl, model);
+  },
+
   async *chat(config: ChatConfig): AsyncGenerator<ChatEvent> {
-    yield* streamCompletions(this.name, this.baseUrl, {}, config, compatEffort(config), { dropsTools: true });
+    const facts = await askLmStudio(this.baseUrl, config.model);
+    yield* streamCompletions(this.name, this.baseUrl, {}, config, effortFor(config, facts.thinks), { facts, dropsTools: true });
   },
 };
+
+// Its list calls it "off", but here that does nothing and "none" is what turns
+// thinking off. Some engines ignore both, and then the thinking limit steps in.
+function effortFor(config: ChatConfig, thinks?: Array<boolean | string>): { reasoning_effort?: string } {
+  if (!thinks) return compatEffort(config);
+  if (!canThink(thinks)) return {};
+  const value = thinkFor(config.effort ?? "low", thinks);
+  if (value === false) return { reasoning_effort: "none" };
+  return typeof value === "string" ? { reasoning_effort: value } : compatEffort(config);
+}

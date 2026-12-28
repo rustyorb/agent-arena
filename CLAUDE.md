@@ -35,7 +35,7 @@ Each file exports an object implementing the `AIProvider` interface (`types.ts`)
 - Many vendors show their model list to anyone, so `compat.ts` tests a key with a chat that has no messages: a bad key is refused first, and nothing is billed
 - Reasoning that arrives as `<think>` or `<thought>` tags inside the reply is split out in `completions.ts`
 - **`http.ts` has the shared plumbing.** `postJson()` takes `fallbacks`: when a 400 matches one, it adjusts the body and retries, each fallback once. That's how one request shape serves models that disagree about parameters (Haiku 4.5 has no effort levels, unverified OpenAI orgs get no reasoning summary)
-- **Effort** (`low`/`medium`/`high`/`max`, per persona) maps to whatever the provider has. `low` means as little thinking as the model allows; for Ollama that's `think: false`. Local servers are only sent an effort when it's above `low`
+- **Effort** (`low`/`medium`/`high`/`max`, per persona) maps to whatever the provider has. `low` means as little thinking as the model allows; for Ollama that's usually `think: false`. Custom servers are only sent an effort when it's above `low`
 - **Temperature** isn't sent to Claude or OpenAI reasoning models. `knobs.ts` is the browser-safe answer to which settings still do something
 - Thinking counts against the output cap, so `replyBudget()` asks for more when a model thinks
 - **Have a model answer through `lib/speak.ts`, not `provider.chat()` directly.** It cuts a local model off after `localThinking` tokens of thinking (Prompt Lab, 1024), and asks anyone who thought but said nothing once more, handing them their own thoughts
@@ -44,6 +44,8 @@ Each file exports an object implementing the `AIProvider` interface (`types.ts`)
 - The `stop` event says why a reply ended. `speak()` doesn't ask again after a `refusal`
 - `ChatConfig.instruction` is this turn's stage direction, plus the whisper if there is one. It travels separately from `messages` because it moves every turn, and a prompt cache has to end just before it
 - **Prompt caching depends on the start of the prompt not changing.** Anthropic and GPT-5.6+ get an explicit cache mark at the end of the history; X.AI and older GPTs cache by themselves and get a `cacheKey`. Anything new that varies per turn belongs after the history, not before it
+- **Local models say what they can do** (`local.ts`): Ollama in `/api/show`, LM Studio in `/api/v1/models` (`/api/v0` before 0.4). `ModelFacts.thinks` is the list of thinking settings a model takes, and `thinkFor()` picks from it; never go by a model's name. Leaving `think` out turns thinking on for most models, so at `low` it's only left out for one that can't think
+- **`maxContext` is not `context`.** Sending a model's 256K maximum as `num_ctx` pushes it out of graphics memory. Ollama gets the smaller of the Prompt Lab's `localContext` and that maximum. LM Studio can't be told, so there `context` is what the model was loaded with
 - Ollama's `/api/chat` has no top-level `system` field. The persona prompt must stay in `messages`
 - OpenClaw's `model` names an agent, `openclaw/<agentId>`, listed from the gateway's `GET /v1/models`. The gateway serves none of this until `gateway.http.endpoints.responses.enabled: true`. The key is optional
 - Local base URLs default to `192.168.0.177` (LM Studio on port `6969`), overridable with `LMSTUDIO_URL`, `OLLAMA_URL`, `OPENCLAW_URL`
@@ -101,7 +103,7 @@ A chat runs on the server with one loop per chat. Pages only watch and send comm
   - A final verdict gets the whole debate. With nothing new to score it only names a winner
   - `lib/fact-check.ts` runs first when the judge has web search on, or a debater gave sources. A claim only holds up, or doesn't, with a page to show for it. When nothing was looked up it's an ordinary verdict, and the card says so
 - **`lib/orchestrator/turn-manager.ts`**: decides who speaks next per mode (free/debate/interview/round-robin) and builds the prompt
-- **How much history they see:** all of it, unless it outgrows the model. `contextWindow()` in `knobs.ts` has the sizes; local and custom servers use the Prompt Lab's `localContext`. The oldest messages are then dropped a quarter-window at a time (one per turn would break caching), and the speaker is reminded of their opening
+- **How much history they see:** all of it, unless it outgrows the model. `windowOf()` in `knobs.ts` has the sizes; local and custom servers use the Prompt Lab's `localContext`. The oldest messages are then dropped a quarter-window at a time (one per turn would break caching), and the speaker is reminded of their opening
 - **Money:** providers yield a `usage` event, `lib/pricing.ts` turns it into dollars, and it's stored on the message. An unknown price is `null`, never 0. `Conversation.sideCostUsd` holds what no message can: measuring, and verdicts that failed. `spentOn()` in `lib/spending.ts` adds all of it up, voices too. `Conversation.budgetUsd` (default 5, 0 = none) is checked against that before each turn, verdict, label and clip, so it can overshoot by one reply at most, or by one turn's worth of requests when they look things up. Vendor searches are billed on top (`usage.searches`). Prices were copied from vendor pages; update them there
 - **Outsiders** (`lib/outsiders.ts`) are voices that aren't members: `human` and `narrator`. The narrator shows up in prompts as `[Scene: ...]`
 - `Conversation.direction` is a standing note to everyone. It rides with the turn instruction, like whispers
@@ -175,6 +177,7 @@ Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena
 | `/api/personas/[id]` | GET, PUT, DELETE | Single persona CRUD |
 | `/api/models` | GET | Fetch available models from all providers |
 | `/api/lookups` | GET | What personas can look things up with: names of the MCP servers, and whether there's a search server |
+| `/api/local` | POST | What Ollama and LM Studio have right now: models, abilities, size, loaded, Ollama's version, graphics memory if the server is this computer and NVIDIA. Body: `{apiUrls?}`. Only looks, never loads or pulls |
 | `/api/validate/[provider]` | POST | Test provider connection. Body: `{key?, apiUrl?}` → `{valid, modelCount, models}` — the settings page caches `models` to localStorage `models-<provider>` |
 
 ### Pages (`app/`)
@@ -218,7 +221,10 @@ shadcn/ui (new-york style) with Radix primitives in `components/ui/`. Dark by de
 ### Additional Components
 
 - `lib/persona-writer.ts` — writes one persona field at a time (the buttons in the persona editor): from the other fields when it's empty, building on the text when it isn't. A new field needs an entry in `FIELDS`: what to ask, and how to read the answer
-- `lib/matchups.ts` — Instant Matchup presets (personas + topic + mode + optional judge per preset)
+- `lib/matchups.ts` — ready-made groups (personas + topic + mode + optional judge). `components/matchup-cast.tsx` shows who runs on what before one starts: `mix()` in `lib/pick-models.ts` gives everybody a different model, one per maker and at most one local
+- `lib/pick-models.ts` — picks a sensible cloud model and the best installed local one, for that preset and as the starting choice elsewhere. New vendor generations: check `FAVOURITES`
+- `lib/local-lineup.ts` — the recommended local models: exact Ollama tags and LM Studio ids, sizes, oldest Ollama version. Best first, which is also the picking order. We show the pull command and never run it
+- `lib/local-models.ts` — what a local model can do, in words. Used through `useLocalServers()` and `components/model-notes.tsx`. What a server didn't say stays unsaid
 - `lib/voice.ts` — the browser's own voices (Web Speech API), for when no speech service is set up or it fails
 - `lib/blind.ts` — swaps names for stand-ins and back, for models that score or label
 - `lib/suggest.ts` — which connected model to suggest for reading along

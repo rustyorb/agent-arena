@@ -9,7 +9,7 @@ import { dollars, estimateTokens, promptCost, Usage } from "@/lib/pricing";
 import { resolveProvider, Source, toEffort } from "@/lib/providers";
 import { isLocal } from "@/lib/providers/directory";
 import { replyBudget } from "@/lib/providers/http";
-import { contextWindow } from "@/lib/providers/knobs";
+import { windowOf } from "@/lib/providers/knobs";
 import { siteOf } from "@/lib/sources";
 import { spentOn } from "@/lib/spending";
 import { settle, TurnRefused } from "@/lib/turn";
@@ -66,7 +66,7 @@ export async function runJudge({ conversationId, apiKeys = {}, apiUrls = {}, fin
   const effort = toEffort(judge.effort);
   const maxTokens = Math.max(2048, judge.maxTokens);
   const facts = (await provider.facts?.(judge.model, apiKeys[judge.provider])) ?? {};
-  const window = facts.context ?? contextWindow(judge.provider, judge.model, localContext);
+  const window = windowOf(judge.provider, judge.model, facts, localContext);
   const thinkingLimit = (isLocal(judge.provider) && localThinking) || undefined;
   const room = window * 0.85 - replyBudget({ effort, maxTokens, reasons: facts.reasons, thinkingLimit }, window) - estimateTokens(judge.systemPrompt) - RUBRIC;
   const shown = fit([...before, ...heard.slice(from)].map((m) => ({ m, line: line(m) })), Math.max(1000, room));

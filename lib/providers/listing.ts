@@ -10,6 +10,11 @@ export interface ModelFacts {
   maxOutput?: number; // most it will write in one go
   tools?: boolean; // can use them, where the list says
   structured?: boolean; // can be held to a JSON schema. Unset where the vendor doesn't say
+  // Told by local servers. `maxContext` is the most a model could be given. It
+  // never decides how much that is: all of it wouldn't fit in most computers.
+  maxContext?: number;
+  thinks?: Array<boolean | string>; // the settings for thinking it takes; false is off
+  vision?: boolean;
 }
 
 // Some quote per token, some per million

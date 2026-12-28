@@ -11,8 +11,13 @@ import { ArrowLeft, Save, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { Face } from '@/components/chat/face'
 import { LookupSettings } from '@/components/lookup-settings'
+import { ModelNotes } from '@/components/model-notes'
 import { VoicePicker } from '@/components/voice-picker'
-import { DIRECTORY, providerName, readsFolders } from '@/lib/providers/directory'
+import { ConnectedProvider, connectedModels, stored } from '@/lib/connected-models'
+import { canThink, effortNote, findLocal, optionName, withLive } from '@/lib/local-models'
+import { cloudOnly, pickCloud, pickLocal } from '@/lib/pick-models'
+import { useLocalServers } from '@/lib/use-local-servers'
+import { readsFolders } from '@/lib/providers/directory'
 import { honorsTemperature } from '@/lib/providers/knobs'
 import { Effort, EFFORTS } from '@/lib/providers/types'
 import { useToast } from '@/hooks/use-toast'
@@ -116,7 +121,10 @@ export default function PersonaEditorPage() {
     voice: null,
   })
 
-  const [availableModels, setAvailableModels] = useState<Array<{ provider: string; models: any[] }>>([])
+  const [connected, setConnected] = useState<ConnectedProvider[]>([])
+  const [servers] = useLocalServers()
+  const availableModels = withLive(connected, servers)
+  const thinks = findLocal(servers, form.provider, form.model)?.thinks
   const [saving, setSaving] = useState(false)
   const [folders, setFolders] = useState<string[]>([])
 
@@ -131,46 +139,19 @@ export default function PersonaEditorPage() {
 
   useEffect(() => {
     fetch('/api/folders').then((res) => res.json()).then(setFolders).catch(() => {})
-    loadModels()
+    setConnected(connectedModels())
     if (!isNew) {
       loadPersona()
     }
   }, [])
 
-  const loadModels = () => {
-    const allModels = []
-    const providers = DIRECTORY.map((p) => p.id)
-
-    // Include user-defined custom providers from /settings
-    try {
-      const customDefs = JSON.parse(localStorage.getItem('agent-arena-custom-providers') || '[]')
-      providers.push(...customDefs.map((c: { id: string }) => c.id))
-    } catch {}
-
-    for (const provider of providers) {
-      const stored = localStorage.getItem(`models-${provider}`)
-      if (stored) {
-        try {
-          const models = JSON.parse(stored)
-          allModels.push({ provider, models })
-        } catch (e) {
-          console.error(`Failed to parse models for ${provider}:`, e)
-        }
-      }
-    }
-    
-    setAvailableModels(allModels)
-
-    // Start a new persona on something that's actually connected
-    const usable = allModels.filter((m) => m.models.length > 0)
-    if (isNew && usable.length > 0) {
-      setForm((prev) =>
-        usable.some((m) => m.provider === prev.provider)
-          ? prev
-          : { ...prev, provider: usable[0].provider, model: usable[0].models[0].id }
-      )
-    }
-  }
+  // Start a new persona on something that's actually connected
+  useEffect(() => {
+    const pick = pickCloud(cloudOnly(connected, stored('agent-arena-keys', {}))) ?? (servers && pickLocal(servers))
+    if (!isNew || !pick) return
+    const all = withLive(connected, servers)
+    setForm((prev) => (all.some((p) => p.provider === prev.provider) ? prev : { ...prev, ...pick }))
+  }, [connected, servers])
 
   const loadPersona = async () => {
     try {
@@ -449,9 +430,9 @@ export default function PersonaEditorPage() {
                     required
                   >
                     <option value="">Select provider</option>
-                    {availableModels.map(({ provider }) => (
+                    {availableModels.map(({ provider, name }) => (
                       <option key={provider} value={provider}>
-                        {providerName(provider)}
+                        {name}
                       </option>
                     ))}
                   </select>
@@ -468,12 +449,13 @@ export default function PersonaEditorPage() {
                     disabled={!form.provider || currentProviderModels.length === 0}
                   >
                     <option value="">Select model</option>
-                    {currentProviderModels.map((model: any) => (
+                    {currentProviderModels.map((model) => (
                       <option key={model.id} value={model.id}>
-                        {model.name}
+                        {optionName(servers, form.provider, model)}
                       </option>
                     ))}
                   </select>
+                  <ModelNotes servers={servers} provider={form.provider} model={form.model} />
                 </div>
               </div>
 
@@ -508,8 +490,9 @@ export default function PersonaEditorPage() {
                   {EFFORTS.map((level) => (
                     <button
                       key={level} type="button" role="radio" aria-checked={form.effort === level}
+                      disabled={canThink(thinks) === false}
                       onClick={() => setForm({ ...form, effort: level })}
-                      className={cn('rounded-xl border px-3 py-2 text-left', form.effort === level ? 'border-ring bg-accent' : 'hover:border-input')}
+                      className={cn('rounded-xl border px-3 py-2 text-left disabled:opacity-50', form.effort === level ? 'border-ring bg-accent' : 'hover:border-input')}
                     >
                       <span className="block text-sm font-semibold capitalize">{level}</span>
                       <span className="block text-xs text-muted-foreground">{EFFORT_NOTES[level]}</span>
@@ -517,7 +500,7 @@ export default function PersonaEditorPage() {
                   ))}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  How hard they think before speaking. Their thoughts show up beside what they say. Does nothing on models that can’t think.
+                  How hard they think before speaking. Their thoughts show up beside what they say. {effortNote(thinks) ?? 'Does nothing on models that can’t think.'}
                 </p>
               </div>
 

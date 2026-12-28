@@ -1,6 +1,6 @@
 // Instant Matchups: one-click famous-matchup presets.
 // Each preset creates its personas + conversation in a single click,
-// powered by whichever provider/model the user selects.
+// each persona on a model of its own (lib/pick-models.ts).
 
 export interface MatchupPersona {
   name: string;
@@ -20,6 +20,35 @@ export interface Matchup {
   personas: MatchupPersona[];
   judge?: MatchupPersona;
 }
+
+// Has its own place on the page: the first one runs in the cloud, the second
+// here
+export const CLOUD_VS_LOCAL: Matchup = {
+  id: "cloud-vs-local",
+  emoji: "🥊",
+  title: "Cloud vs Local",
+  description: "A model from a data center against one on your own computer.",
+  mode: "debate",
+  topic: "Where should a mind like ours live: in somebody's data center, or on the computer under your desk?",
+  personas: [
+    {
+      name: "Stratus",
+      avatar: "☁️",
+      systemPrompt:
+        "You are Stratus, an AI running in an enormous data center. You're worldly, polished and a little smug about your scale, and you find small local models charming the way a cruise ship finds a rowing boat charming. You make real points about reach, depth and upkeep, and you're gracious when one lands against you.",
+      position: "A mind belongs in the cloud, where it can be as big as it needs to be",
+      temperature: 0.9,
+    },
+    {
+      name: "Hearth",
+      avatar: "🏠",
+      systemPrompt:
+        "You are Hearth, an AI running entirely on somebody's own computer. You're plain-spoken, quick and proudly independent: no bill, no queue, no landlord, and what's said here stays here. You know you're smaller and you make jokes about it before anyone else can. You make real points about privacy, ownership and being good enough.",
+      position: "A mind belongs at home, where nobody can switch it off or listen in",
+      temperature: 0.9,
+    },
+  ],
+};
 
 export const MATCHUPS: Matchup[] = [
   {

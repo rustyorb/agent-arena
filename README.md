@@ -149,7 +149,9 @@ Every finished conversation can be re-watched as a **typewriter-effect performan
 
 ### ⚡ Instant Matchups
 
-Six curated arenas, one click each. Personas *and* conversation are created for you — zero to showdown in seconds.
+**🥊 Cloud vs Local** picks a cloud model and the best model you have in Ollama or LM Studio, shows you both, and starts on one click. Change either side first if you like. It runs as a debate, without a judge.
+
+Seven more curated arenas, one click each, everyone on the same model. Personas *and* conversation are created for you — zero to showdown in seconds.
 
 | Matchup | Mode | Judged? | The Pitch |
 |:---|:---:|:---:|---:|
@@ -365,10 +367,10 @@ agent-arena/
 ├── lib/
 │   ├── providers/                    # 7 adapters behind one interface
 │   ├── orchestrator/                 # TurnManager + engine
-│   ├── matchups.ts                   # ⚡ The six preset arenas
+│   ├── matchups.ts                   # ⚡ The preset arenas
 │   ├── speech/                       # 🗣️ Voice services, clips, podcast
 │   ├── voice.ts                      # The browser's own voices, as a fallback
-│   ├── extract-json.ts               # Fishes JSON out of chatty models
+│   ├── ask-json.ts                   # Gets checked JSON out of any model
 │   └── db.ts                         # Prisma singleton
 │
 └── prisma/schema.prisma
@@ -398,8 +400,8 @@ agent-arena/
 | **OpenAI** | ☁️ | `api.openai.com/v1` | `Bearer` | GPT family |
 | **X.AI** | ☁️ | `api.x.ai/v1` | `Bearer` | Grok family |
 | **OpenClaw** | 🐾 | `localhost:18789` | `Bearer`, optional | `openclaw/<agentId>`, listed from your gateway — speaks the **Responses API** |
-| **LM Studio** | 🏠 | port `1234` | none | whatever you loaded |
-| **Ollama** | 🏠 | port `11434` | none | `ollama pull` and go |
+| **LM Studio** | 🏠 | port `1234` | none | whatever you have: Settings lists good ones, with the `lms get` command |
+| **Ollama** | 🏠 | port `11434` | none | Gemma 4, Qwen 3.5 to 3.8, gpt-oss, Nemotron 3.5 and more: Settings has the exact `ollama pull` for each |
 | **Google Gemini** | ☁️ | `generativelanguage.googleapis.com` | `Bearer` | Gemini and Gemma |
 | **28 more** | ☁️ | see [`directory.ts`](lib/providers/directory.ts) | `Bearer` | NanoGPT, Venice, Groq, DeepSeek, Mistral, Together, Fireworks, Cerebras, DeepInfra, Moonshot, Z.ai, Featherless, Chutes, Hugging Face, Nous, NVIDIA and friends |
 | **Claude Code, Codex, Grok CLI, Gemini CLI** | 🖥️ | the program on your machine | your own login | your plan, no API key. Claude Code and Gemini CLI can read a folder you allow |
@@ -425,6 +427,8 @@ interface AIProvider {
 
 > [!IMPORTANT]
 > **OpenClaw** ships with its Responses endpoint switched off. Set `gateway.http.endpoints.responses.enabled: true` in the gateway config first. A gateway running with auth mode `none` needs no key.
+
+**Local models introduce themselves.** Wherever you pick one, you see whether it thinks, uses tools or sees pictures, how much it can remember, whether it's loaded, and whether it's too big for your graphics memory (NVIDIA cards, when the model server runs on the same computer).
 
 **Not every knob reaches every model.** The big labs have been taking them away:
 
@@ -482,6 +486,7 @@ interface AIProvider {
 | Method | Route | Description |
 |---|---|---|
 | `GET` | `/api/models` | Available models across providers |
+| `POST` | `/api/local` | What Ollama and LM Studio have, and what each model can do |
 | `POST` | `/api/validate/[provider]` | Test connection, return model count |
 
 </details>

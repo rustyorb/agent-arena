@@ -9,7 +9,7 @@ export interface ConnectedProvider {
   models: Model[];
 }
 
-const stored = <T,>(key: string, fallback: T): T => {
+export const stored = <T,>(key: string, fallback: T): T => {
   try {
     return JSON.parse(localStorage.getItem(key) || "null") ?? fallback;
   } catch {
