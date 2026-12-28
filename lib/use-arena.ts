@@ -18,6 +18,7 @@ export interface ArenaMessage {
   personaName: string
   model: string
   content: string
+  thinking: string | null
   isJudge: boolean
   createdAt: string
 }
@@ -28,6 +29,7 @@ export interface CastMember {
   avatar: string | null
   provider: string
   model: string
+  effort: string
 }
 
 export interface Conversation {
@@ -44,6 +46,7 @@ export interface Conversation {
 export interface LiveTurn {
   personaId: string
   content: string
+  thinking: string
   startedAt: string
 }
 
@@ -198,8 +201,10 @@ export function useArena(id: string) {
           if (!line.startsWith('data: ')) continue
           const { type, data } = JSON.parse(line.slice(6))
           if (type === 'persona') {
-            setLive({ personaId: data.id, content: '', startedAt: new Date().toISOString() })
+            setLive({ personaId: data.id, content: '', thinking: '', startedAt: new Date().toISOString() })
             if (data.whispered) setWhisper(null)
+          } else if (type === 'thinking') {
+            setLive((prev) => prev && { ...prev, thinking: prev.thinking + data })
           } else if (type === 'content') {
             setLive((prev) => prev && { ...prev, content: prev.content + data })
           } else if (type === 'done') {

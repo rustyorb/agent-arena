@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveProvider, ChatMessage } from "@/lib/providers";
+import { collectText, resolveProvider, ChatMessage } from "@/lib/providers";
 import { extractJson } from "@/lib/extract-json";
 
 // POST /api/personas/generate — Persona Forge
@@ -56,16 +56,11 @@ Rules:
   ];
 
   try {
-    let fullText = "";
-    const generator = provider.chat(
+    const draft = provider.chat(
       { model, messages, temperature: 1.0, maxTokens: 1024 },
       apiKeys[providerId]
     );
-    for await (const chunk of generator) {
-      fullText += chunk;
-    }
-
-    const result = extractJson(fullText);
+    const result = extractJson(await collectText(draft));
 
     // Locked fields always win over what the model returned
     const persona = {

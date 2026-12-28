@@ -4,7 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { X } from 'lucide-react'
 import { Face, seatClass } from '@/components/chat/face'
-import { shortModel } from '@/components/chat/thread'
+import { shortModel, ThoughtLanes } from '@/components/chat/thread'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { Arena } from '@/lib/use-arena'
@@ -15,7 +15,7 @@ const MODES: Record<string, string> = {
   free: 'Free conversation', debate: 'Debate', interview: 'Interview', 'round-robin': 'Round robin',
 }
 
-export function Members({ arena, onClose }: { arena: Arena; onClose: () => void }) {
+export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: ThoughtLanes; onClose: () => void }) {
   const { conversation, cast, judge, messages, scoreboard, whisper, setWhisper, live } = arena
   const [writingTo, setWritingTo] = useState<string | null>(null)
   const [note, setNote] = useState('')
@@ -53,7 +53,7 @@ export function Members({ arena, onClose }: { arena: Arena; onClose: () => void 
                         {live?.personaId === p.id ? 'typing' : scoreboard ? `${score} points` : total ? `${Math.round((said / total) * 100)}% of the talk` : ''}
                       </span>
                     </div>
-                    <div className="truncate text-xs text-muted-foreground">{shortModel(p.model)}</div>
+                    <div className="truncate text-xs text-muted-foreground">{shortModel(p.model)}, {p.effort} effort</div>
                   </div>
                 </div>
                 <div className="ml-12 mt-1.5">
@@ -87,12 +87,16 @@ export function Members({ arena, onClose }: { arena: Arena; onClose: () => void 
                       </div>
                     </form>
                   ) : (
-                    <button
-                      type="button" className="mt-1.5 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-                      onClick={() => { setWritingTo(p.id); setNote('') }}
-                    >
-                      Whisper to {p.name}
-                    </button>
+                    <div className="mt-1.5 flex gap-4 text-xs text-muted-foreground">
+                      <button type="button" className="underline-offset-2 hover:text-foreground hover:underline" onClick={() => { setWritingTo(p.id); setNote('') }}>
+                        Whisper to {p.name}
+                      </button>
+                      {messages.some((m) => m.personaId === p.id && m.thinking) && (
+                        <button type="button" className="underline-offset-2 hover:text-foreground hover:underline" onClick={() => thoughts.toggle(p.id)}>
+                          {thoughts.shown(p.id) ? 'Hide thoughts' : 'Show thoughts'}
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </li>

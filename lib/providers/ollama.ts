@@ -1,4 +1,5 @@
-import { AIProvider, Model, ChatConfig } from "./types";
+import { postJson, readJsonStream, thinkingTokenBudget, withInstruction } from "./http";
+import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
 
 export const ollama: AIProvider = {
   name: "Ollama",
@@ -30,52 +31,39 @@ export const ollama: AIProvider = {
     }
   },
 
-  async *chat(config: ChatConfig): AsyncGenerator<string> {
-    const res = await fetch(`${this.baseUrl}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+  async *chat(config: ChatConfig): AsyncGenerator<ChatEvent> {
+    const effort = config.effort ?? "low";
+    // Only gpt-oss takes levels; everything else thinks or doesn't
+    const think =
+      effort === "low" ? false : /gpt-oss/i.test(config.model) ? (effort === "max" ? "high" : effort) : true;
+
+    const res = await postJson(
+      this.name,
+      `${this.baseUrl}/api/chat`,
+      {},
+      {
         model: config.model,
         // The persona prompt stays in here as the `system` message: /api/chat
         // has no top-level `system` field and silently drops one.
-        messages: config.messages.map((m) => ({
-          role: m.role,
-          content: m.content,
-        })),
-        think: false,
+        messages: withInstruction(config),
+        think,
         options: {
           temperature: config.temperature ?? 0.7,
-          num_predict: config.maxTokens ?? 1024,
+          num_predict: think ? thinkingTokenBudget(config) : config.maxTokens ?? 1024,
           ...(config.frequencyPenalty ? { frequency_penalty: config.frequencyPenalty, repeat_penalty: 1.15 } : {}),
           ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
         },
         stream: true,
-      }),
-    });
+      },
+      // "model does not support thinking"
+      { signal: config.signal, fallbacks: [{ match: /think/i, apply: (body) => delete body.think }] }
+    );
 
-    if (!res.ok) throw new Error(`Ollama error: ${res.status}`);
-    if (!res.body) throw new Error("No response body");
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        try {
-          const json = JSON.parse(line);
-          if (json.message?.content) yield json.message.content;
-          if (json.done) return;
-        } catch {}
-      }
+    for await (const json of readJsonStream(res, "lines")) {
+      if (json.error) throw new Error(`Ollama error: ${json.error}`);
+      if (json.message?.thinking) yield { type: "thinking", text: json.message.thinking };
+      if (json.message?.content) yield { type: "text", text: json.message.content };
+      if (json.done) return;
     }
   },
 };

@@ -1,16 +1,13 @@
-import { AIProvider, Model, ChatConfig } from "./types";
-import { postDroppingRejected, thinkingTokenBudget } from "./http";
+import { dropping, thinkingTokenBudget } from "./http";
+import { OPENAI_REASONING } from "./knobs";
+import { streamResponses } from "./responses";
+import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
 
-// GET /models lists everything the key can touch. Keep the text models that
-// answer on /chat/completions: no media models, and no -pro / -codex / -cyber
-// variants, which are Responses-API only.
+// GET /models lists everything the key can touch. Keep the text models.
 const CHAT_MODEL = /^(ft:)?(gpt-|chat-latest|o\d)/;
 const NOT_CHAT =
-  /image|audio|realtime|transcribe|translate|whisper|tts|live|search|instruct|rosalind|deep-research|-(pro|codex|cyber)\b/;
+  /image|audio|realtime|transcribe|translate|whisper|tts|live|search|instruct|rosalind|deep-research/;
 
-// GPT-5 and later, and the o-series, reason before answering and reject
-// sampling params.
-const REASONING_MODEL = /^(ft:)?(gpt-([5-9]|\d\d)|o\d)/;
 
 export const openai: AIProvider = {
   name: "OpenAI",
@@ -49,60 +46,28 @@ export const openai: AIProvider = {
     }
   },
 
-  async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<string> {
+  async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<ChatEvent> {
     if (!apiKey) throw new Error("API key required");
+    const reasoning = OPENAI_REASONING.test(config.model);
 
-    const reasoning = REASONING_MODEL.test(config.model);
-    const sampling = {
-      temperature: config.temperature ?? 0.7,
-      ...(config.frequencyPenalty ? { frequency_penalty: config.frequencyPenalty } : {}),
-      ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
-    };
-
-    const res = await postDroppingRejected(
-      "OpenAI",
-      `${this.baseUrl}/chat/completions`,
+    yield* streamResponses(
+      this.name,
+      `${this.baseUrl}/responses`,
       { Authorization: `Bearer ${apiKey}` },
+      config,
       {
-        model: config.model,
-        messages: config.messages,
-        max_completion_tokens: reasoning
-          ? thinkingTokenBudget(config.maxTokens)
-          : config.maxTokens ?? 1024,
-        ...(reasoning ? {} : sampling),
-        stream: true,
+        max_output_tokens: reasoning ? thinkingTokenBudget(config) : config.maxTokens ?? 1024,
+        ...(reasoning
+          ? { reasoning: { effort: config.effort === "max" ? "xhigh" : config.effort ?? "low", summary: "auto" } }
+          : { temperature: config.temperature ?? 0.7 }),
+        store: false,
       },
-      {
-        temperature: /temperature/i,
-        frequency_penalty: /frequency_penalty/i,
-        presence_penalty: /presence_penalty/i,
-      }
+      [
+        // Summaries need a verified organization
+        { match: /summar/i, apply: (b) => { delete b.reasoning?.summary; } },
+        { match: /xhigh/i, apply: (b) => { if (b.reasoning) b.reasoning.effort = "high"; } },
+        ...dropping("reasoning", "temperature"),
+      ]
     );
-    if (!res.body) throw new Error("No response body");
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        if (line.startsWith("data: ")) {
-          const data = line.slice(6);
-          if (data === "[DONE]") return;
-          try {
-            const json = JSON.parse(data);
-            const content = json.choices?.[0]?.delta?.content;
-            if (content) yield content;
-          } catch {}
-        }
-      }
-    }
   },
 };

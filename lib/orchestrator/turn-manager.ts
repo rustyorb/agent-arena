@@ -67,7 +67,11 @@ export class TurnManager {
   // user/assistant alternation for any number of personas — with exactly two
   // it degenerates into the classic backrooms format — so every provider and
   // local chat template renders it cleanly.
-  buildPrompt(persona: Persona): ChatMessage[] {
+  //
+  // The turn instruction comes back separately. It moves to a new place every
+  // turn, so baking it into the history would keep any prompt cache from
+  // matching.
+  buildPrompt(persona: Persona): { messages: ChatMessage[]; instruction?: string } {
     const messages: ChatMessage[] = []
 
     messages.push({
@@ -80,7 +84,7 @@ export class TurnManager {
         role: 'user',
         content: this.conductor.openingPrompt.replace('{topic}', this.topic)
       })
-      return messages
+      return { messages }
     }
 
     // Collapse history into alternating own/others blocks
@@ -106,15 +110,11 @@ export class TurnManager {
       blocks.unshift({ own: false, content: topicLine })
     }
 
-    // Turn instruction rides at the end, inside the final user message
     const seasoning = MODE_SEASONING[this.mode]
     const instruction = `[${this.conductor.turnPrompt}${seasoning ? ` ${seasoning}` : ''}]`
-    const last = blocks[blocks.length - 1]
-    if (!last.own) {
-      last.content += `\n\n${instruction}`
-    } else {
-      blocks.push({ own: false, content: instruction })
-    }
+    // The speaker went last, so there's no user message for it to follow
+    const alone = blocks[blocks.length - 1].own
+    if (alone) blocks.push({ own: false, content: instruction })
 
     for (const block of blocks) {
       messages.push({
@@ -123,7 +123,7 @@ export class TurnManager {
       })
     }
 
-    return messages
+    return { messages, instruction: alone ? undefined : instruction }
   }
 
   shouldContinue(): boolean {

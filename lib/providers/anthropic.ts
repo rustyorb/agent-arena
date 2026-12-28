@@ -1,5 +1,5 @@
-import { AIProvider, Model, ChatConfig } from "./types";
-import { postDroppingRejected, thinkingTokenBudget } from "./http";
+import { postJson, readJsonStream, splitSystem, thinkingTokenBudget } from "./http";
+import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
 
 // Used only when GET /models can't be reached (or there's no key yet)
 const FALLBACK_MODELS = [
@@ -45,57 +45,58 @@ export const anthropic: AIProvider = {
     }
   },
 
-  async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<string> {
+  async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<ChatEvent> {
     if (!apiKey) throw new Error("API key required");
-
-    // Convert messages - Anthropic needs system separate
-    const systemMsg = config.messages.find((m) => m.role === "system");
-    const otherMsgs = config.messages.filter((m) => m.role !== "system");
+    const { system, rest } = splitSystem(config.messages);
 
     // Current models think by default and reject sampling params, so no
-    // temperature here. Older ones (Haiku 4.5) reject `effort` instead.
-    const res = await postDroppingRejected(
-      "Anthropic",
+    // temperature here.
+    const res = await postJson(
+      this.name,
       `${this.baseUrl}/messages`,
       authHeaders(apiKey),
       {
         model: config.model,
-        max_tokens: thinkingTokenBudget(config.maxTokens),
-        output_config: { effort: "low" },
-        ...(systemMsg && { system: systemMsg.content }),
-        messages: otherMsgs.map((m) => ({
-          role: m.role === "assistant" ? "assistant" : "user",
-          content: m.content,
+        max_tokens: thinkingTokenBudget(config),
+        thinking: { type: "adaptive", display: "summarized" },
+        output_config: { effort: config.effort ?? "low" },
+        ...(system && { system }),
+        messages: rest.map((m, i) => ({
+          role: m.role,
+          content:
+            config.instruction && i === rest.length - 1
+              ? [{ type: "text", text: m.content }, { type: "text", text: config.instruction }]
+              : m.content,
         })),
         stream: true,
       },
-      { output_config: /output_config|effort/i }
+      {
+        signal: config.signal,
+        fallbacks: [
+          // Models that can't go this high
+          { match: /effort.*(max|xhigh)|(max|xhigh).*effort/i, apply: (b) => { b.output_config.effort = "high"; } },
+          // Haiku 4.5 has no effort levels, and thinks to a token budget instead
+          { match: /output_config|effort/i, apply: (b) => { delete b.output_config; } },
+          {
+            match: /thinking/i,
+            apply: (b) => {
+              if ((config.effort ?? "low") === "low") delete b.thinking;
+              else b.thinking = { type: "enabled", budget_tokens: Math.floor(b.max_tokens / 2) };
+            },
+          },
+        ],
+      }
     );
-    if (!res.body) throw new Error("No response body");
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        if (line.startsWith("data: ")) {
-          const data = line.slice(6);
-          try {
-            const json = JSON.parse(data);
-            if (json.type === "content_block_delta") {
-              const text = json.delta?.text;
-              if (text) yield text;
-            }
-          } catch {}
-        }
+    let thoughts = 0;
+    for await (const json of readJsonStream(res)) {
+      if (json.type === "content_block_start" && json.content_block?.type === "thinking") {
+        if (thoughts++) yield { type: "thinking", text: "\n\n" };
+      } else if (json.type === "content_block_delta") {
+        if (json.delta?.thinking) yield { type: "thinking", text: json.delta.thinking };
+        if (json.delta?.text) yield { type: "text", text: json.delta.text };
+      } else if (json.type === "error") {
+        throw new Error(`Anthropic error: ${json.error?.message}`);
       }
     }
   },

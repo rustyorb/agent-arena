@@ -7,7 +7,7 @@ import { looksLikeAsciiArt } from '@/lib/ascii-art'
 import { ArenaMessage, CastMember, HUMAN_ID } from '@/lib/use-arena'
 import { cn } from '@/lib/utils'
 
-export interface ThreadItem extends Pick<ArenaMessage, 'id' | 'personaId' | 'personaName' | 'model' | 'content' | 'isJudge' | 'createdAt'> {
+export interface ThreadItem extends Pick<ArenaMessage, 'id' | 'personaId' | 'personaName' | 'model' | 'content' | 'thinking' | 'isJudge' | 'createdAt'> {
   typing?: boolean // still being written
 }
 
@@ -52,14 +52,34 @@ function Body({ item, children }: { item: ThreadItem; children: ReactNode }) {
   return <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{children}</p>
 }
 
+// What they thought, beside what they said. Follows along while it's written.
+function Thought({ item }: { item: ThreadItem }) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (item.typing && box.current) box.current.scrollTop = box.current.scrollHeight
+  }, [item.typing, item.thinking?.length])
+  return (
+    <div ref={box} role="note" aria-label={`What ${item.personaName} was thinking`} className="thought max-h-72 overflow-y-auto whitespace-pre-wrap rounded-2xl border border-dashed px-3.5 py-2 text-[13px] leading-relaxed text-muted-foreground [scrollbar-width:thin]">
+      {item.thinking!.replaceAll('**', '').trim()}
+    </div>
+  )
+}
+
 const Marker = ({ children }: { children: ReactNode }) => (
   <p className="mx-auto my-3 w-fit rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">{children}</p>
 )
 
-export function Thread({ items, cast, avatars, children }: {
+// Whose thoughts are on show, and how to flip that
+export interface ThoughtLanes {
+  shown(personaId: string): boolean
+  toggle(personaId: string): void
+}
+
+export function Thread({ items, cast, avatars, thoughts, children }: {
   items: ThreadItem[]
   cast: CastMember[]
   avatars: Record<string, string | null>
+  thoughts: ThoughtLanes
   children?: ReactNode // shown after the last message
 }) {
   const scroller = useRef<HTMLDivElement>(null)
@@ -71,7 +91,7 @@ export function Thread({ items, cast, avatars, children }: {
   useEffect(() => {
     const el = scroller.current
     if (el && atBottom.current) el.scrollTop = el.scrollHeight
-  }, [items.length, last?.content.length, last?.typing])
+  }, [items.length, last?.content.length, last?.thinking?.length, last?.typing])
 
   const onScroll = () => {
     const el = scroller.current!
@@ -86,7 +106,7 @@ export function Thread({ items, cast, avatars, children }: {
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto [scrollbar-width:thin]" role="log">
-        <div className="mx-auto flex min-h-full max-w-4xl flex-col justify-end px-3 py-4 md:px-6">
+        <div className="thread mx-auto flex min-h-full max-w-5xl flex-col justify-end px-3 py-4 md:px-6">
           {items.map((item, i) => {
             const prev = items[i - 1]
             const next = items[i + 1]
@@ -124,12 +144,14 @@ export function Thread({ items, cast, avatars, children }: {
             }
 
             const seat = cast.findIndex((p) => p.id === item.personaId)
+            const lane = Boolean(item.thinking) && thoughts.shown(item.personaId)
             return (
               <Fragment key={item.id}>
                 {day}
                 <div className={cn(seatClass(seat), 'flex items-end gap-2', starts ? 'mt-3' : 'mt-1')}>
                   {ends ? <Face avatar={avatars[item.personaId]} seat={seat} /> : <span className="w-9 shrink-0" />}
-                  <div className={cn('bubble min-w-0 max-w-[82%] rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed md:max-w-[74%]', ends && 'rounded-bl-md')}>
+                  <div className={cn('turn min-w-0 max-w-[82%] md:max-w-[74%]', lane && 'has-lane')}>
+                  <div className={cn('bubble rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed', ends && 'rounded-bl-md')}>
                     {starts && (
                       <div className="flex items-baseline gap-2">
                         <span className="who font-semibold">{item.personaName}</span>
@@ -137,9 +159,18 @@ export function Thread({ items, cast, avatars, children }: {
                       </div>
                     )}
                     <Body item={item}>{withNames(item.content, cast, item.personaId)}</Body>
-                    {!item.typing && (
-                      <time className="mt-0.5 block text-right text-[11px] text-muted-foreground">{time(item.createdAt)}</time>
+                    {(!item.typing || item.thinking) && (
+                      <div className="mt-0.5 flex items-baseline justify-between gap-4 text-[11px] text-muted-foreground">
+                        {item.thinking ? (
+                          <button type="button" aria-expanded={lane} onClick={() => thoughts.toggle(item.personaId)} className="underline-offset-2 hover:text-foreground hover:underline">
+                            {lane ? 'Hide thoughts' : 'Show thoughts'}
+                          </button>
+                        ) : <span />}
+                        {!item.typing && <time>{time(item.createdAt)}</time>}
+                      </div>
                     )}
+                  </div>
+                  {lane && <Thought item={item} />}
                   </div>
                 </div>
               </Fragment>
