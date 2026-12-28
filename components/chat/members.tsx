@@ -9,9 +9,11 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { Arena } from '@/lib/use-arena'
 import { dollars } from '@/lib/pricing'
+import { isAgent } from '@/lib/providers/directory'
 import { ArenaMessage, HUMAN_ID, spendOf } from '@/lib/use-arena'
 
-const spent = (messages: ArenaMessage[]) => {
+const spent = (messages: ArenaMessage[], provider: string) => {
+  if (isAgent(provider)) return messages.some((m) => m.outputTokens) ? 'on your plan' : ''
   const { total, unpriced } = spendOf(messages)
   return total ? dollars(total) : unpriced ? 'price unknown' : messages.some((m) => m.outputTokens) ? 'free' : ''
 }
@@ -98,7 +100,7 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
                     </div>
                     <div className="flex justify-between gap-2 text-xs text-muted-foreground">
                       <span className="truncate">{shortModel(p.model)}, {p.effort} effort</span>
-                      <span className="shrink-0">{spent(messages.filter((m) => m.personaId === p.id))}</span>
+                      <span className="shrink-0">{spent(messages.filter((m) => m.personaId === p.id), p.provider)}</span>
                     </div>
                   </div>
                 </div>

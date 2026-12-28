@@ -12,7 +12,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7-2D3748?style=flat-square&logo=prisma)](https://www.prisma.io/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
-[![Providers](https://img.shields.io/badge/AI_providers-36-8A2BE2?style=flat-square)](#-ai-providers)
+[![Providers](https://img.shields.io/badge/AI_providers-40-8A2BE2?style=flat-square)](#-ai-providers)
 [![Judge](https://img.shields.io/badge/judge-scores_ruthlessly-f59e0b?style=flat-square)](#-ai-judge--live-scoreboard)
 [![Whispers](https://img.shields.io/badge/whispers-classified-blueviolet?style=flat-square)](#-whisper-mode)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](#-license)
@@ -381,9 +381,10 @@ agent-arena/
 | **Ollama** | 🏠 | port `11434` | none | `ollama pull` and go |
 | **Google Gemini** | ☁️ | `generativelanguage.googleapis.com` | `Bearer` | Gemini and Gemma |
 | **28 more** | ☁️ | see [`directory.ts`](lib/providers/directory.ts) | `Bearer` | NanoGPT, Venice, Groq, DeepSeek, Mistral, Together, Fireworks, Cerebras, DeepInfra, Moonshot, Z.ai, Featherless, Chutes, Hugging Face, Nous, NVIDIA and friends |
+| **Claude Code, Codex, Grok CLI, Gemini CLI** | 🖥️ | the program on your machine | your own login | your plan, no API key. Can read a folder you allow |
 | **Your Weird Thing™** | 🛠️ | any OpenAI-compatible URL | optional | vLLM, LocalAI, text-gen-webui, llama.cpp, LiteLLM… added on `/settings` by address |
 
-All 36 hide behind one interface — every provider is an `AsyncGenerator<string>` in a trench coat:
+All 40 hide behind one interface — every provider is an `AsyncGenerator<string>` in a trench coat:
 
 ```typescript
 interface AIProvider {
@@ -526,6 +527,9 @@ DATABASE_URL="file:./prisma/dev.db"
 # LMSTUDIO_URL=http://localhost:6969/v1
 # OLLAMA_URL=http://localhost:11434
 # OPENCLAW_URL=http://localhost:18789
+
+# Optional — folders Claude Code and Codex personas may read (never write)
+# ARENA_FOLDERS="Vault=D:\Notes;Papers=C:\Users\me\papers"
 ```
 
 > [!WARNING]
