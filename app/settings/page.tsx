@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { DIRECTORY } from "@/lib/providers/directory";
 import { ConductorSettings, DEFAULT_CONDUCTOR, resolveConductor } from "@/lib/conductor";
 
 type ProviderStatus = "unconfigured" | "testing" | "valid" | "invalid";
@@ -32,39 +33,38 @@ interface CustomProviderDef {
   url: string;
 }
 
-// Standard vendor defaults, editable per-browser (stored in localStorage `agent-arena-urls`)
-const DEFAULT_URLS: Record<string, string> = {
-  openrouter: "https://openrouter.ai/api/v1",
-  anthropic: "https://api.anthropic.com/v1",
-  openai: "https://api.openai.com/v1",
-  xai: "https://api.x.ai/v1",
-  openclaw: "http://localhost:18789",
-  lmstudio: "http://localhost:1234/v1",
-  ollama: "http://localhost:11434",
-};
-
-const INITIAL_PROVIDERS: ProviderConfig[] = [
-  { id: "openrouter", name: "OpenRouter", requiresKey: true },
-  { id: "anthropic", name: "Anthropic", requiresKey: true },
-  { id: "openai", name: "OpenAI", requiresKey: true },
-  { id: "xai", name: "X.AI (Grok)", requiresKey: true },
-  { id: "openclaw", name: "OpenClaw", requiresKey: false, optionalKey: true },
-  { id: "lmstudio", name: "LM Studio", requiresKey: false },
-  { id: "ollama", name: "Ollama", requiresKey: false },
-].map((p) => ({
-  ...p,
-  status: "unconfigured" as ProviderStatus,
+const INITIAL_PROVIDERS: ProviderConfig[] = DIRECTORY.map((p) => ({
+  id: p.id,
+  name: p.name,
+  requiresKey: p.key === "required",
+  optionalKey: p.key === "optional",
+  status: "unconfigured",
   key: "",
-  url: DEFAULT_URLS[p.id],
-  defaultUrl: DEFAULT_URLS[p.id],
+  url: p.url,
+  defaultUrl: p.url,
   modelCount: 0,
 }));
+
+// Providers someone has saved a key or tested before, plus the ones that run
+// at home and need no setup
+const cachedCount = (id: string) => {
+  try {
+    return JSON.parse(localStorage.getItem(`models-${id}`) || "[]").length;
+  } catch {
+    return 0;
+  }
+};
+
+const isSetUp = (p: ProviderConfig) =>
+  p.isCustom || p.key !== "" || p.status === "valid" || p.id === "lmstudio" || p.id === "ollama";
 
 export default function SettingsPage() {
   const [providers, setProviders] = useState<ProviderConfig[]>(INITIAL_PROVIDERS);
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [newName, setNewName] = useState("");
   const [newUrl, setNewUrl] = useState("");
+  const [opened, setOpened] = useState<string[]>([]); // cards opened from the "add" list
+  const [search, setSearch] = useState("");
   const [conductor, setConductor] = useState<ConductorSettings>(DEFAULT_CONDUCTOR);
   const { toast } = useToast();
 
@@ -85,7 +85,7 @@ export default function SettingsPage() {
       key: keys[c.id] || "",
       url: urls[c.id] || c.url,
       defaultUrl: c.url,
-      modelCount: 0,
+      modelCount: cachedCount(c.id),
       isCustom: true,
       optionalKey: true,
     }));
@@ -95,7 +95,8 @@ export default function SettingsPage() {
         ...p,
         key: keys[p.id] || "",
         url: urls[p.id] || p.defaultUrl,
-        status: (keys[p.id] ? "valid" : "unconfigured") as ProviderStatus,
+        status: (keys[p.id] || urls[p.id] ? "valid" : "unconfigured") as ProviderStatus,
+        modelCount: cachedCount(p.id),
       })),
       ...customConfigs,
     ]);
@@ -128,7 +129,7 @@ export default function SettingsPage() {
         const res = await fetch(`/api/validate/${id}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ apiUrl: urls[id] || DEFAULT_URLS[id] }),
+          body: JSON.stringify({ apiUrl: urls[id] || DIRECTORY.find((p) => p.id === id)!.url }),
         });
         const data = await res.json();
         setProviders((prev) =>
@@ -187,7 +188,7 @@ export default function SettingsPage() {
 
         toast({ title: "Success", description: `${provider.name} connected! Found ${data.modelCount} models.` });
       } else {
-        toast({ title: "Error", description: `Failed to connect to ${provider.name}`, variant: "destructive" });
+        toast({ title: "Error", description: `${provider.name} did not accept that. Check the key and the address.`, variant: "destructive" });
       }
     } catch (err) {
       setProviders((prev) =>
@@ -245,7 +246,7 @@ export default function SettingsPage() {
     ]);
     setNewName("");
     setNewUrl("");
-    toast({ title: "Added", description: `${name} added — hit Test & Fetch Models to connect.` });
+    toast({ title: "Added", description: `${name} added. Test it to load its models.` });
   };
 
   const removeCustomProvider = (providerId: string) => {
@@ -266,6 +267,11 @@ export default function SettingsPage() {
 
     setProviders((prev) => prev.filter((p) => p.id !== providerId));
   };
+
+  const shown = providers.filter((p) => isSetUp(p) || opened.includes(p.id));
+  const rest = providers.filter(
+    (p) => !shown.includes(p) && p.name.toLowerCase().includes(search.trim().toLowerCase())
+  );
 
   const getStatusBadge = (status: ProviderStatus, modelCount: number) => {
     switch (status) {
@@ -288,7 +294,7 @@ export default function SettingsPage() {
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        {providers.map((provider) => (
+        {shown.map((provider) => (
           <Card key={provider.id}>
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
@@ -322,6 +328,7 @@ export default function SettingsPage() {
               {(provider.requiresKey || provider.optionalKey) && (
                 <div className="flex gap-2">
                   <Input
+                    autoFocus={opened.includes(provider.id) && !provider.key}
                     type={showKeys[provider.id] ? "text" : "password"}
                     placeholder={provider.optionalKey ? "API Key (optional)" : "API Key"}
                     value={provider.key}
@@ -369,44 +376,65 @@ export default function SettingsPage() {
             </CardContent>
           </Card>
         ))}
+      </div>
 
-        {/* Add custom OpenAI-compatible provider */}
-        <Card className="border-dashed">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-lg">Add your own provider</CardTitle>
-            <CardDescription>
-              Any OpenAI-compatible API — vLLM, LocalAI, text-gen-webui, llama.cpp, LiteLLM…
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
+      <Card>
+        <CardHeader>
+          <CardTitle>Add a provider</CardTitle>
+          <CardDescription>Pick one and paste its key, or connect a server of your own.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <Input
+            placeholder="Find a provider"
+            aria-label="Find a provider"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <div className="flex flex-wrap gap-2">
+            {rest.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setOpened((prev) => [...prev, p.id])}
+                className="rounded-full border px-3.5 py-1.5 text-sm hover:border-input hover:bg-accent"
+              >
+                {p.name}
+              </button>
+            ))}
+            {rest.length === 0 && (
+              <p className="text-sm text-muted-foreground">Not in the list. Add it below by its address.</p>
+            )}
+          </div>
+
+          <form
+            className="grid gap-3 border-t pt-5 sm:grid-cols-[1fr_2fr_auto]"
+            onSubmit={(e) => {
+              e.preventDefault();
+              addCustomProvider();
+            }}
+          >
             <Input
-              placeholder="Name (e.g., My vLLM Box)"
+              placeholder="My vLLM box"
+              aria-label="Name of your own provider"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
             />
             <Input
               className="font-mono text-xs"
-              placeholder="Base URL (e.g., http://192.168.0.50:8000/v1)"
+              placeholder="http://192.168.0.50:8000/v1"
+              aria-label="Its address"
               value={newUrl}
               onChange={(e) => setNewUrl(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  addCustomProvider();
-                }
-              }}
             />
-            <Button
-              onClick={addCustomProvider}
-              disabled={!newName.trim() || !newUrl.trim()}
-              variant="outline"
-              className="w-full"
-            >
-              Add Provider
+            <Button type="submit" variant="outline" disabled={!newName.trim() || !newUrl.trim()}>
+              Add my own
             </Button>
-          </CardContent>
-        </Card>
-      </div>
+            <p className="text-xs text-muted-foreground sm:col-span-3">
+              Anything that speaks OpenAI’s API: vLLM, LocalAI, text-gen-webui, llama.cpp, LiteLLM.
+            </p>
+          </form>
+        </CardContent>
+      </Card>
 
       {/* Prompt Lab: the orchestration prompts + context knobs */}
       <Card>
@@ -516,7 +544,7 @@ export default function SettingsPage() {
                 }
               />
               <p className="text-xs text-muted-foreground mt-1">
-                Encourages new topics. Ignored by providers without support (Anthropic, OpenClaw).
+                Encourages new topics. Claude, GPT, Grok and OpenClaw ignore both penalties.
               </p>
             </div>
           </div>

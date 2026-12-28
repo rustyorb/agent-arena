@@ -15,7 +15,7 @@ interface Rate {
   write: number;
   output: number;
 }
-interface Price extends Rate {
+export interface Price extends Rate {
   long?: Rate & { over: number }; // some models charge more past a prompt size
 }
 
@@ -59,6 +59,17 @@ const PRICES: Record<string, Array<[RegExp, Price]>> = {
     [/^gpt-4o-mini/, rate(0.15, 0.6, 0.075, 0.15)],
     [/^gpt-4o/, rate(2.5, 10, 1.25, 2.5)],
   ],
+  gemini: [
+    [/gemini-4-carbon/, rate(4, 20, 0.2, 4)],
+    [/gemini-4-neon/, rate(3, 15, 0.15, 3)],
+    [/gemini-(helium|4-hydrogen)/, rate(1.5, 7.5, 0.075, 1.5)],
+    [/gemini-3\.[68]-flash/, rate(1.5, 7.5, 0.15, 1.5)], // from 2027-01-01, half that before
+    [/gemini-3\.1-flash-lite/, rate(0.25, 1.5, 0.025, 0.25)],
+    [/gemini-3-flash/, rate(0.5, 3, 0.05, 0.5)],
+    [/gemini-3\.5-flash-lite/, rate(0.3, 2.5, 0.03, 0.3)],
+    [/gemini-3\.1-pro/, { ...rate(2, 12, 0.2, 2), long: { over: 200_000, ...rate(4, 18, 0.4, 4) } }],
+    [/gemini-2\.5-flash-lite/, rate(0.1, 0.4, 0.01, 0.1)],
+  ],
   xai: [
     [/^grok-4\.[67]/, { ...rate(2, 6, 0.5, 2), long: { over: 200_000, ...rate(4, 12, 1, 4) } }],
     [/^grok-4\.5/, { ...rate(2, 6, 0.3, 2), long: { over: 200_000, ...rate(4, 12, 0.6, 4) } }],
@@ -74,9 +85,10 @@ export function priceOf(provider: string, model: string): Price | null {
   return PRICES[provider]?.find(([name]) => name.test(model))?.[1] ?? null;
 }
 
-export function costOf(provider: string, model: string, usage: Usage): number | null {
+// `published` is the vendor's own live price, when their model list has one
+export function costOf(provider: string, model: string, usage: Usage, published?: Price): number | null {
   if (usage.cost !== undefined) return usage.cost;
-  const price = priceOf(provider, model);
+  const price = published ?? priceOf(provider, model);
   if (!price) return null;
   const r = price.long && usage.input > price.long.over ? price.long : price;
   const fresh = Math.max(0, usage.input - usage.cached - usage.cacheWrite);

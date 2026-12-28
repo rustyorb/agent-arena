@@ -1,5 +1,5 @@
 import { streamCompletions } from "./completions";
-import { localEffort } from "./custom";
+import { compatEffort } from "./compat";
 import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
 
 export const lmstudio: AIProvider = {
@@ -33,6 +33,6 @@ export const lmstudio: AIProvider = {
   },
 
   async *chat(config: ChatConfig): AsyncGenerator<ChatEvent> {
-    yield* streamCompletions(this.name, this.baseUrl, {}, config, localEffort(config));
+    yield* streamCompletions(this.name, this.baseUrl, {}, config, compatEffort(config));
   },
 };

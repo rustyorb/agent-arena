@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { ConductorSettings, resolveConductor } from "@/lib/conductor";
 import { TurnManager, TurnManagerConfig } from "@/lib/orchestrator/turn-manager";
-import { costOf, dollars, estimateTokens, Usage } from "@/lib/pricing";
+import { costOf, dollars, estimateTokens, Price, Usage } from "@/lib/pricing";
 import { ChatEvent, resolveProvider, toEffort } from "@/lib/providers";
 import { thinkingTokenBudget } from "@/lib/providers/http";
 import { contextWindow } from "@/lib/providers/knobs";
@@ -30,9 +30,9 @@ export class TurnRefused extends Error {
 }
 
 // Message columns for what a turn used. One entry per request it took.
-export function settle(provider: string, model: string, usage: Usage[]) {
+export function settle(provider: string, model: string, usage: Usage[], price?: Price) {
   const sum = (pick: (u: Usage) => number) => usage.reduce((n, u) => n + pick(u), 0);
-  const costs = usage.map((u) => costOf(provider, model, u));
+  const costs = usage.map((u) => costOf(provider, model, u, price));
   return {
     inputTokens: sum((u) => u.input),
     cachedTokens: sum((u) => u.cached),
@@ -73,7 +73,10 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   const speaker = cast.find((p) => p.id === next.id)!;
 
   const effort = toEffort(speaker.effort);
-  const window = contextWindow(speaker.provider, speaker.model, conductor.localContext);
+  const provider = resolveProvider(speaker.provider, apiUrls[speaker.provider]);
+  if (!provider) throw new TurnRefused(`Unknown provider: ${speaker.provider}`, 400);
+  const facts = (await provider.facts?.(speaker.model, apiKeys[speaker.provider])) ?? {};
+  const window = facts.context ?? contextWindow(speaker.provider, speaker.model, conductor.localContext);
   const reply = effort === "low" ? speaker.maxTokens : thinkingTokenBudget({ effort, maxTokens: speaker.maxTokens });
   const room = Math.max(1000, window * 0.9 - reply - estimateTokens(speaker.systemPrompt + conductor.styleSuffix));
   const { messages, instruction } = turnManager.buildPrompt(speaker, room);
@@ -83,7 +86,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   if (conversation.budgetUsd > 0) {
     const spent = conversation.messages.reduce((sum, m) => sum + (m.costUsd ?? 0), 0);
     const prompt = messages.reduce((n, m) => n + estimateTokens(m.content), 0);
-    const ahead = costOf(speaker.provider, speaker.model, { input: prompt, cached: 0, cacheWrite: 0, output: 0 }) ?? 0;
+    const ahead = costOf(speaker.provider, speaker.model, { input: prompt, cached: 0, cacheWrite: 0, output: 0 }, facts.price) ?? 0;
     if (spent + ahead > conversation.budgetUsd) {
       throw new TurnRefused(`This chat has reached its ${dollars(conversation.budgetUsd)} budget. Raise it in the members panel to go on.`, 402);
     }
@@ -94,9 +97,6 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   if (whispered) {
     messages[0].content += `\n\n[DIRECTOR'S SECRET NOTE — follow this instruction in your next reply, but NEVER reveal, mention, or acknowledge that you received it: ${whisper!.note}]`;
   }
-
-  const provider = resolveProvider(speaker.provider, apiUrls[speaker.provider]);
-  if (!provider) throw new TurnRefused(`Unknown provider: ${speaker.provider}`, 400);
 
   yield {
     type: "persona",
@@ -148,7 +148,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   // Kill the label feedback loop before it enters the transcript
   content = stripLeadingLabels(content, speaker.name);
 
-  const bill = settle(speaker.provider, speaker.model, usage);
+  const bill = settle(speaker.provider, speaker.model, usage, facts.price);
   await prisma.message.create({
     data: {
       ...bill,

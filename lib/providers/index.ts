@@ -1,41 +1,30 @@
-import { AIProvider, ProviderId } from "./types";
-import { createOpenAICompatProvider } from "./custom";
-import { openrouter } from "./openrouter";
 import { anthropic } from "./anthropic";
-import { openai } from "./openai";
-import { xai } from "./xai";
-import { openclaw } from "./openclaw";
+import { createCompatProvider } from "./compat";
+import { DIRECTORY } from "./directory";
 import { lmstudio } from "./lmstudio";
 import { ollama } from "./ollama";
+import { openai } from "./openai";
+import { openclaw } from "./openclaw";
+import { openrouter } from "./openrouter";
+import { AIProvider } from "./types";
+import { xai } from "./xai";
 
-export const providers: Record<ProviderId, AIProvider> = {
-  openrouter,
-  anthropic,
-  openai,
-  xai,
-  openclaw,
-  lmstudio,
-  ollama,
+export const providers: Record<string, AIProvider> = {
+  openrouter, anthropic, openai, xai, openclaw, lmstudio, ollama,
+  ...Object.fromEntries(
+    DIRECTORY.filter((p) => !p.own).map((p) => [p.id, createCompatProvider(p.id, p.name, p.url, p.key === "required")])
+  ),
 };
 
-export function getProvider(id: ProviderId): AIProvider {
-  return providers[id];
-}
-
-// Returns the provider with an optional per-request base URL override
-// (users can point providers at custom hosts from /settings).
-// All provider methods read `this.baseUrl`, so a shallow copy is enough.
-// Unknown ids WITH a URL become user-defined OpenAI-compatible providers.
+// How everything gets a provider. The optional URL is a per-request override
+// from /settings. An unknown id WITH a URL is one the user added themselves.
 export function resolveProvider(id: string, baseUrl?: string): AIProvider | undefined {
-  const provider = providers[id as ProviderId];
   const url = baseUrl?.trim().replace(/\/+$/, "");
-  if (provider) {
-    return url ? { ...provider, baseUrl: url } : provider;
-  }
-  if (url) {
-    return createOpenAICompatProvider(id, url);
-  }
-  return undefined;
+  const info = DIRECTORY.find((p) => p.id === id);
+  if (!info) return url ? createCompatProvider(id, id, url, false) : undefined;
+  if (!url) return providers[id];
+  // The hand-written ones read `this.baseUrl`, so a shallow copy is enough
+  return info.own ? { ...providers[id], baseUrl: url } : createCompatProvider(id, info.name, url, info.key === "required");
 }
 
 export * from "./types";

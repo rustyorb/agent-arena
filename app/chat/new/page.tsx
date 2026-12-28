@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Check, Scale } from "lucide-react";
 import { Face } from "@/components/chat/face";
 import { useToast } from "@/hooks/use-toast";
+import { DIRECTORY, providerName } from "@/lib/providers/directory";
 import { MATCHUPS, Matchup, MatchupPersona } from "@/lib/matchups";
 
 interface Persona {
@@ -29,8 +30,6 @@ const MODES = [
   { id: "interview", name: "Interview", description: "One persona asks, others answer" },
   { id: "round-robin", name: "Round Robin", description: "Strict rotation through all personas" },
 ];
-
-const PROVIDERS = ["openrouter", "anthropic", "openai", "xai", "openclaw", "lmstudio", "ollama"];
 
 export default function NewConversationPage() {
   const router = useRouter();
@@ -72,7 +71,7 @@ export default function NewConversationPage() {
   // Model lists cached by the settings page per provider
   const loadModels = () => {
     const all: Array<{ provider: string; models: any[] }> = [];
-    const providerIds = [...PROVIDERS];
+    const providerIds = DIRECTORY.map((p) => p.id);
 
     // Include user-defined custom providers from /settings
     try {
@@ -236,7 +235,7 @@ export default function NewConversationPage() {
                   {availableModels.map(({ provider, models }) =>
                     models.map((m: any) => (
                       <SelectItem key={`${provider}::${m.id}`} value={`${provider}::${m.id}`}>
-                        {provider} / {m.name || m.id}
+                        {providerName(provider)}: {m.name || m.id}
                       </SelectItem>
                     ))
                   )}
