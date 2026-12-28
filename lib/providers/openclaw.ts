@@ -1,4 +1,5 @@
-import { AIProvider, Model, ChatConfig } from "./types";
+import { streamResponses } from "./responses";
+import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
 
 // The gateway's `model` field names an agent, not an LLM: `openclaw/<agentId>`.
 // `openclaw/default` always routes to whichever agent is configured as default.
@@ -56,70 +57,10 @@ export const openclaw: AIProvider = {
     }
   },
 
-  async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<string> {
-    // Convert messages to OpenResponses input format
-    const systemMsg = config.messages.find((m) => m.role === "system");
-    const otherMsgs = config.messages.filter((m) => m.role !== "system");
-
-    const input = otherMsgs.map((m) => ({
-      type: "message" as const,
-      role: m.role,
-      content: m.content,
-    }));
-
-    const res = await fetch(`${this.baseUrl}/v1/responses`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders(apiKey) },
-      body: JSON.stringify({
-        model: config.model,
-        input,
-        ...(systemMsg && { instructions: systemMsg.content }),
-        temperature: config.temperature,
-        max_output_tokens: config.maxTokens ?? 1024,
-        stream: true,
-      }),
+  async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<ChatEvent> {
+    yield* streamResponses(this.name, `${this.baseUrl}/v1/responses`, authHeaders(apiKey), config, {
+      temperature: config.temperature,
+      max_output_tokens: config.maxTokens ?? 1024,
     });
-
-    if (!res.ok) throw new Error(`OpenClaw error: ${res.status}`);
-    if (!res.body) throw new Error("No response body");
-
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-
-        for (const line of lines) {
-          if (line.startsWith("data: ")) {
-            const data = line.slice(6);
-            if (data === "[DONE]") return;
-            try {
-              const json = JSON.parse(data);
-              if (json.type === "response.output_text.delta") {
-                const text = json.delta;
-                if (text) yield text;
-              } else if (json.type === "response.incomplete") {
-                return; // hit the output token limit: keep what was said
-              } else if (json.type === "response.failed") {
-                const error = json.response?.error ?? json.error;
-                throw new Error(error?.message || "OpenClaw request failed");
-              }
-            } catch (e) {
-              if (e instanceof SyntaxError) continue;
-              throw e;
-            }
-          }
-        }
-      }
-    } finally {
-      reader.releaseLock();
-    }
   },
 };

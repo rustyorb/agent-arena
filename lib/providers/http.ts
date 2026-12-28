@@ -1,55 +1,114 @@
-// Shared request plumbing for providers whose models disagree about which
-// parameters they accept.
+// Request and stream plumbing shared by the providers.
+import { ChatConfig, ChatMessage, Effort } from "./types";
 
-// Reasoning tokens count against the output cap on current Claude and GPT
-// models, so a 1024-token persona can spend everything thinking and say
-// nothing. Always at least doubles the ask, so /api/chat's empty-turn retry
-// (which passes a bigger maxTokens) still gets a bigger budget here.
-export function thinkingTokenBudget(maxTokens?: number): number {
-  return Math.max(4096, (maxTokens ?? 1024) * 2);
+// Thinking tokens count against the output cap, so a 1024-token persona can
+// spend everything thinking and say nothing. Always at least doubles the ask,
+// so the empty-turn retry (which passes a bigger maxTokens) still gets a
+// bigger budget here.
+const THINKING_FLOOR: Record<Effort, number> = { low: 4096, medium: 8192, high: 16384, max: 32768 };
+
+export function thinkingTokenBudget({ maxTokens, effort = "low" }: ChatConfig): number {
+  return Math.max(THINKING_FLOOR[effort], (maxTokens ?? 1024) * 2);
 }
 
-// POSTs a JSON body. When the API answers 400 and names one of the `optional`
-// parameters, drops that parameter and tries again. `optional` maps each body
-// key to a pattern that recognises it in the error message.
-export async function postDroppingRejected(
+export function splitSystem(messages: ChatMessage[]) {
+  return {
+    system: messages.find((m) => m.role === "system")?.content,
+    rest: messages.filter((m) => m.role !== "system"),
+  };
+}
+
+// For APIs without explicit cache breakpoints: the instruction simply joins the
+// final user message, where it only ever changes the tail of the prompt.
+export function withInstruction({ messages, instruction }: ChatConfig): ChatMessage[] {
+  if (!instruction) return messages;
+  const last = messages[messages.length - 1];
+  return [...messages.slice(0, -1), { ...last, content: `${last.content}\n\n${instruction}` }];
+}
+
+// A parameter some models refuse: how to spot that in the error, and how to
+// send the request without it.
+export interface Fallback {
+  match: RegExp;
+  apply(body: Record<string, any>): void;
+}
+
+export const dropping = (...keys: string[]): Fallback[] =>
+  keys.map((key) => ({
+    match: new RegExp(key, "i"),
+    apply: (body) => {
+      delete body[key];
+    },
+  }));
+
+// POSTs a JSON body. When the API answers 400 and names something a fallback
+// covers, applies that fallback (once) and tries again.
+export async function postJson(
   providerName: string,
   url: string,
   headers: Record<string, string>,
-  body: Record<string, unknown>,
-  optional: Record<string, RegExp>
+  body: Record<string, any>,
+  { signal, fallbacks = [] }: { signal?: AbortSignal; fallbacks?: Fallback[] } = {}
 ): Promise<Response> {
-  const payload = { ...body };
+  const payload = structuredClone(body);
+  const unused = [...fallbacks];
 
   while (true) {
+    const before = JSON.stringify(payload);
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...headers },
-      body: JSON.stringify(payload),
+      body: before,
+      signal,
     });
     if (res.ok) return res;
 
-    const { message, param } = await readError(res);
-    const sent = Object.keys(optional).filter((key) => key in payload);
-    const rejected =
-      res.status === 400
-        ? sent.find((key) => key === param) ?? sent.find((key) => optional[key].test(message))
-        : undefined;
-
-    if (!rejected) {
-      throw new Error(`${providerName} error: ${res.status}${message ? ` ${message}` : ""}`);
+    const error = await readError(res);
+    let changed = false;
+    while (res.status === 400 && !changed) {
+      const i = unused.findIndex((f) => f.match.test(error));
+      if (i < 0) break;
+      unused.splice(i, 1)[0].apply(payload);
+      changed = JSON.stringify(payload) !== before;
     }
-    delete payload[rejected];
+    if (!changed) throw new Error(`${providerName} error: ${res.status}${error ? ` ${error}` : ""}`);
   }
 }
 
-async function readError(res: Response): Promise<{ message: string; param?: string }> {
+async function readError(res: Response): Promise<string> {
   const text = await res.text().catch(() => "");
   try {
     const { error } = JSON.parse(text);
-    if (typeof error === "string") return { message: error };
-    return { message: error?.message ?? text.slice(0, 300), param: error?.param ?? undefined };
+    if (typeof error === "string") return error;
+    const message = error?.message ?? text.slice(0, 300);
+    // OpenAI names the culprit in `param`, not always in the message
+    return error?.param && !message.includes(error.param) ? `${message} (${error.param})` : message;
   } catch {
-    return { message: text.slice(0, 300) };
+    return text.slice(0, 300);
+  }
+}
+
+// Yields the JSON payload of each server-sent event, or of each line for
+// newline-delimited JSON.
+export async function* readJsonStream(res: Response, format: "sse" | "lines" = "sse"): AsyncGenerator<any> {
+  if (!res.body) throw new Error("No response body");
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+    buffer += decoder.decode(chunk, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+
+    for (const line of lines) {
+      const data = format === "sse" ? (line.startsWith("data:") ? line.slice(5).trim() : "") : line.trim();
+      if (!data) continue;
+      if (data === "[DONE]") return;
+      try {
+        yield JSON.parse(data);
+      } catch (e) {
+        if (!(e instanceof SyntaxError)) throw e;
+      }
+    }
   }
 }

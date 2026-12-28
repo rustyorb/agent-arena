@@ -21,21 +21,30 @@ Next.js 16 App Router (React 19, Turbopack) application that orchestrates multi-
 
 ### Provider Layer (`lib/providers/`)
 
-Each file exports an object implementing the `AIProvider` interface (`types.ts`). The unified interface abstracts 7 providers (OpenRouter, Anthropic, OpenAI, X.AI, OpenClaw, LM Studio, Ollama) behind common `validateKey()`, `fetchModels()`, and `chat()` methods. `chat(config, apiKey?)` takes the API key as a separate second argument (not part of `config`) and returns an `AsyncGenerator<string>` that yields streaming text chunks. Each provider declares a `requiresKey: boolean`.
+Each file exports an object implementing the `AIProvider` interface (`types.ts`): `validateKey()`, `fetchModels()` and `chat(config, apiKey?)`. `chat` returns an async generator of `ChatEvent`s: `text` for what's said, `thinking` for the reasoning behind it. `collectText()` is for callers that only want the words.
 
-- Cloud providers (openrouter, anthropic, openai, xai) require API keys, use Bearer token auth (Anthropic uses `x-api-key` header instead)
-- OpenClaw (`openclaw`) takes an optional key (gateways can run with auth mode `none`) and speaks the OpenAI **Responses API** (`POST /v1/responses` with `input`/`instructions` fields, `response.output_text.delta` SSE events) rather than the Chat Completions format the others use. Defaults to `http://localhost:18789`, configurable via `OPENCLAW_URL`. `model` names an agent, `openclaw/<agentId>`, listed from the gateway's `GET /v1/models`; `openclaw/default` is the fallback. The gateway serves none of this until `gateway.http.endpoints.responses.enabled: true`.
-- Local providers (lmstudio, ollama) need no auth. Their base URLs point to the Windows host IP (`192.168.0.177`) since this runs in WSL2 — LM Studio on non-standard port `6969`. Configurable via `LMSTUDIO_URL` / `OLLAMA_URL` env vars. LM Studio is OpenAI-compatible (`/chat/completions`, `/models`); Ollama uses its native `/api/chat` + `/api/tags` endpoints.
-- All providers discover models via API. Anthropic and OpenClaw fall back to a short built-in list when they can't.
-- **Parameters differ per model.** `postDroppingRejected()` (`http.ts`) sends a request and, on a 400 naming one of the listed optional parameters, drops it and retries. Anthropic uses it for `output_config.effort` (Haiku 4.5 rejects it), OpenAI for temperature and penalties. Claude never gets a temperature; X.AI never gets penalties; OpenAI reasoning models get neither
-- Thinking counts against the output cap on Claude and GPT reasoning models, so those go through `thinkingTokenBudget()`: at least 4096, and always double what was asked so the empty-turn retry still raises it
+| Provider | Speaks | Through |
+|---|---|---|
+| Anthropic | Messages API | `anthropic.ts` |
+| OpenAI, X.AI, OpenClaw | Responses API | `responses.ts` |
+| OpenRouter, LM Studio, custom | Chat Completions | `completions.ts` |
+| Ollama | its own `/api/chat` | `ollama.ts` |
+
+- **`http.ts` has the shared plumbing.** `postJson()` takes `fallbacks`: when a 400 matches one, it adjusts the body and retries, each fallback once. That's how one request shape serves models that disagree about parameters (Haiku 4.5 has no effort levels, unverified OpenAI orgs get no reasoning summary)
+- **Effort** (`low`/`medium`/`high`/`max`, per persona) maps to whatever the provider has. `low` means as little thinking as the model allows; for Ollama that's `think: false`. Local servers are only sent an effort when it's above `low`
+- **Temperature** isn't sent to Claude or OpenAI reasoning models. `knobs.ts` is the browser-safe answer to which settings still do something
+- Thinking counts against the output cap, so thinking models go through `thinkingTokenBudget()`, which grows with effort and always at least doubles what was asked, so the empty-turn retry still raises it
+- `ChatConfig.instruction` is this turn's stage direction. It travels separately from `messages` because it moves every turn, and a prompt cache has to end just before it
 - Ollama's `/api/chat` has no top-level `system` field. The persona prompt must stay in `messages`
-- `index.ts` re-exports all providers as `Record<ProviderId, AIProvider>` and a `getProvider()` helper.
+- OpenClaw's `model` names an agent, `openclaw/<agentId>`, listed from the gateway's `GET /v1/models`. The gateway serves none of this until `gateway.http.endpoints.responses.enabled: true`. The key is optional
+- Local base URLs default to `192.168.0.177` (LM Studio on port `6969`), overridable with `LMSTUDIO_URL`, `OLLAMA_URL`, `OPENCLAW_URL`
+- `resolveProvider(id, baseUrl?)` in `index.ts` is how everything gets a provider
 
-### Orchestrator (`lib/orchestrator/`)
+### Turns
 
-- **`TurnManager`**: Determines who speaks next based on conversation mode (free/debate/interview/round-robin). Builds prompts by combining persona system prompts with the last 10 messages of history. Hard limit of 20 messages per conversation.
-- **`ConversationEngine`**: Wraps TurnManager with provider integration. Executes turns as an async generator that streams chunks, then persists completed messages to the database.
+- **`lib/turn.ts`**: `runTurn()` is one whole turn: load the conversation, pick the speaker, build the prompt, stream, retry an empty reply once, save. `/api/chat` just relays its events. An aborted turn is not saved
+- **`lib/orchestrator/turn-manager.ts`**: decides who speaks next per mode (free/debate/interview/round-robin) and builds the prompt
+- `Message.thinking` is stored but never put in anybody's prompt, not even the thinker's
 
 ### State Management
 
@@ -45,7 +54,7 @@ Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena
 
 | Route | Methods | Purpose |
 |---|---|---|
-| `/api/chat` | POST | Executes the next turn, server-orchestrated. Body: `{conversationId, apiKeys, whisper?}`. Server loads the conversation, picks the speaker via `TurnManager`, builds the prompt (injecting any whisper note into the system prompt), and streams SSE lines `data: {type: 'persona'\|'content'\|'done'\|'error', data}` |
+| `/api/chat` | POST | Executes the next turn, server-orchestrated. Body: `{conversationId, apiKeys, whisper?}`. Server loads the conversation, picks the speaker via `TurnManager`, builds the prompt (injecting any whisper note into the system prompt), and streams SSE lines `data: {type: 'persona'\|'thinking'\|'content'\|'done'\|'error', data}` |
 | `/api/chat/judge` | POST | AI Judge round. Body: `{conversationId, apiKeys, final?}`. Non-streaming: judge persona scores unjudged messages (logic/persuasion/style JSON), accumulates `Conversation.scores`, stores an `isJudge` verdict message; `final: true` also declares a winner |
 | `/api/personas/generate` | POST | Persona Forge. Body: `{seed?, existing?, provider, model, apiKeys}` — AI-generates persona fields from a seed, completes partially-filled forms (filled fields are kept verbatim), or invents a random persona when both are empty |
 | `/api/conversations` | GET, POST | List/create conversations |
@@ -107,8 +116,8 @@ shadcn/ui (new-york style) with Radix primitives in `components/ui/`. Dark by de
 - Whisper Mode: the client arms a `{personaId, note}` pair; the server injects it into the system prompt only when that persona is the next speaker, and the `persona` SSE event's `whispered: true` tells the client to disarm
 - Judge auto-rounds are client-triggered: after each `done` event, if unjudged debate messages ≥ combatant count, the chat page calls `/api/chat/judge`
 - Orchestration prompts + context knobs (history depth, message cap, opening/turn/style prompts, frequency/presence penalties) live in `lib/conductor.ts`; users edit them in the Prompt Lab on `/settings` (localStorage `agent-arena-conductor`), the chat page sends them as `conductor` with each turn, and the server merges/clamps via `resolveConductor()`. Aborted turns (Pause/disconnect mid-stream) are not persisted
-- **Prompt format is "merged-run"** (`TurnManager.buildPrompt`): the speaker's own past turns are raw `assistant` messages (no name prefix); each consecutive run of other voices collapses into ONE `user` message of labeled transcript (`Name: content`); topic line seeds the first user block; the turn instruction (plus per-mode seasoning from `MODE_SEASONING`) rides inside the final user message in brackets. Guarantees strict user/assistant alternation for any persona count — with 2 personas it reduces to the classic backrooms format. Do not add extra trailing messages; that breaks alternation on local chat templates
-- Anti-repetition: conductor `frequencyPenalty`/`presencePenalty` (defaults 0.4/0.3) are passed to OpenAI-compatible providers and Ollama (which also gets `repeat_penalty: 1.15`); Anthropic, X.AI, OpenClaw and OpenAI reasoning models don't receive them. Free conversation is the primary use case — keep default prompts conversational, not debate-flavored
+- **Prompt format is "merged-run"** (`TurnManager.buildPrompt`): the speaker's own past turns are raw `assistant` messages (no name prefix); each consecutive run of other voices collapses into ONE `user` message of labeled transcript (`Name: content`); topic line seeds the first user block; the turn instruction (plus per-mode seasoning from `MODE_SEASONING`) is returned separately and providers append it to the final user message. Guarantees strict user/assistant alternation for any persona count — with 2 personas it reduces to the classic backrooms format. Do not add extra trailing messages; that breaks alternation on local chat templates
+- Anti-repetition: conductor `frequencyPenalty`/`presencePenalty` (defaults 0.4/0.3) go to Chat Completions providers and Ollama (which also gets `repeat_penalty: 1.15`); nobody else takes them. Free conversation is the primary use case, so keep default prompts conversational, not debate-flavored
 - Empty turns are never persisted: `/api/chat` retries once with a lifted token cap (thinking models can burn the budget on reasoning), then errors
 - Messages that look like ASCII art (`lib/ascii-art.ts` heuristic) render in monospace with preserved whitespace — never add output scrubbing/cleaning that could mangle art
 - `start_arena.bat` / `stop_arena.bat` launch/kill the dev server (user convention: every web app ships these)

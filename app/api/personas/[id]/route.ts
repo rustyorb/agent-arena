@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
+import { toEffort } from '@/lib/providers/types'
 
 // GET /api/personas/:id - Get a single persona
 export async function GET(
@@ -45,6 +46,7 @@ export async function PUT(
         systemPrompt: body.systemPrompt,
         position: body.position || null,
         temperature: body.temperature ?? 0.7,
+        effort: toEffort(body.effort),
         maxTokens: body.maxTokens ?? 1024,
         provider: body.provider,
         model: body.model,

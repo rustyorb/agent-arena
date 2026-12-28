@@ -6,7 +6,7 @@ import { ChevronLeft, MoreVertical, Pause, Play, SendHorizontal, Users, Volume2 
 import { ChatStats } from '@/components/chat-stats'
 import { Faces } from '@/components/chat/face'
 import { Members } from '@/components/chat/members'
-import { Marker, Thread, ThreadItem } from '@/components/chat/thread'
+import { Marker, ThoughtLanes, Thread, ThreadItem } from '@/components/chat/thread'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
@@ -22,6 +22,13 @@ export function GroupChat({ arena }: { arena: Arena }) {
   // Open beside the chat where there's room, tucked away where it would cover it
   const [membersOpen, setMembersOpen] = useState(() => window.matchMedia('(min-width: 1200px)').matches)
   const [stats, setStats] = useState(false)
+  // Lanes start open where there's room for them beside the bubbles
+  const [lanes, setLanes] = useState<Record<string, boolean>>({})
+  const [roomy] = useState(() => window.matchMedia('(min-width: 1000px)').matches)
+  const thoughts: ThoughtLanes = {
+    shown: (id) => lanes[id] ?? roomy,
+    toggle: (id) => setLanes((prev) => ({ ...prev, [id]: !(prev[id] ?? roomy) })),
+  }
   if (!conversation) return null
 
   const avatars = Object.fromEntries([...cast, ...(judge ? [judge] : [])].map((p) => [p.id, p.avatar]))
@@ -29,7 +36,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
   const items: ThreadItem[] = speaker
     ? [...messages, {
         id: 'live', personaId: speaker.id, personaName: speaker.name, model: speaker.model,
-        content: live!.content, isJudge: false, createdAt: live!.startedAt, typing: true,
+        content: live!.content, thinking: live!.thinking, isJudge: false, createdAt: live!.startedAt, typing: true,
       }]
     : messages
   const exportUrl = (format: string) => `/api/conversations/${conversation.id}/export?format=${format}`
@@ -44,7 +51,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
             <span className="min-w-0">
               <span className="block truncate font-semibold">{conversation.title}</span>
               <span className="block truncate text-sm text-muted-foreground" role="status">
-                {speaker ? `${speaker.name} is typing…` : judging ? `${judge?.name} is judging the round…` : cast.map((p) => p.name).join(', ')}
+                {speaker ? `${speaker.name} is ${live!.thinking && !live!.content ? 'thinking' : 'typing'}…` : judging ? `${judge?.name} is judging the round…` : cast.map((p) => p.name).join(', ')}
               </span>
             </span>
           </button>
@@ -66,7 +73,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
           </DropdownMenu>
         </header>
 
-        <Thread items={items} cast={cast} avatars={avatars}>
+        <Thread items={items} cast={cast} avatars={avatars} thoughts={thoughts}>
           {items.length === 0 && (
             <div className="my-auto text-center">
               <p className="text-lg font-semibold">{conversation.topic}</p>
@@ -79,7 +86,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
         <Composer arena={arena} />
       </div>
 
-      {membersOpen && <Members arena={arena} onClose={() => setMembersOpen(false)} />}
+      {membersOpen && <Members arena={arena} thoughts={thoughts} onClose={() => setMembersOpen(false)} />}
 
       <Dialog open={stats} onOpenChange={setStats}>
         <DialogContent className="max-h-[85vh] overflow-y-auto">
@@ -102,7 +109,7 @@ function Composer({ arena }: { arena: Arena }) {
 
   return (
     <footer className="shrink-0 border-t bg-[--rail] px-3 py-3 md:px-6">
-      <div className="mx-auto flex max-w-4xl flex-wrap items-end justify-end gap-x-3 gap-y-2.5">
+      <div className="mx-auto flex max-w-5xl flex-wrap items-end justify-end gap-x-3 gap-y-2.5">
         <form
           className="flex min-w-0 flex-[1_1_300px] items-end rounded-3xl border border-input bg-background pl-4 pr-1 focus-within:border-ring"
           onSubmit={(e) => { e.preventDefault(); send() }}

@@ -9,28 +9,45 @@ export interface ChatMessage {
   content: string;
 }
 
+// How hard a model thinks before it speaks. `low` means as little as the model
+// allows; for local models that's not at all.
+export const EFFORTS = ["low", "medium", "high", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+export const toEffort = (value: unknown): Effort =>
+  EFFORTS.includes(value as Effort) ? (value as Effort) : "low";
+
 export interface ChatConfig {
   model: string;
   messages: ChatMessage[];
+  // This turn's stage direction. Goes at the end of the final user message, but
+  // travels separately: it's gone from that message next turn, so a prompt
+  // cache has to stop just before it.
+  instruction?: string;
+  effort?: Effort;
   temperature?: number;
   maxTokens?: number;
-  stream?: boolean;
   // Anti-repetition sampling penalties (0-2). Applied by OpenAI-compatible
-  // providers and Ollama; ignored where unsupported (Anthropic, X.AI, OpenClaw,
-  // OpenAI reasoning models).
+  // providers and Ollama; ignored where unsupported (Anthropic, OpenAI, X.AI,
+  // OpenClaw).
   frequencyPenalty?: number;
   presencePenalty?: number;
+  signal?: AbortSignal;
 }
+
+export type ChatEvent =
+  | { type: "text"; text: string }
+  | { type: "thinking"; text: string };
 
 export interface AIProvider {
   name: string;
   id: string;
   baseUrl: string;
   requiresKey: boolean;
-  
+
   validateKey(key: string): Promise<boolean>;
   fetchModels(key?: string): Promise<Model[]>;
-  chat(config: ChatConfig, apiKey?: string): AsyncGenerator<string, void, unknown>;
+  chat(config: ChatConfig, apiKey?: string): AsyncGenerator<ChatEvent, void, unknown>;
 }
 
 export const PROVIDERS = [
@@ -44,3 +61,12 @@ export const PROVIDERS = [
 ] as const;
 
 export type ProviderId = typeof PROVIDERS[number];
+
+// For callers that only want the words
+export async function collectText(stream: AsyncIterable<ChatEvent>): Promise<string> {
+  let text = "";
+  for await (const event of stream) {
+    if (event.type === "text") text += event.text;
+  }
+  return text;
+}

@@ -1,4 +1,5 @@
-import { AIProvider, Model, ChatConfig } from "./types";
+import { streamCompletions } from "./completions";
+import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
 
 // Factory for user-defined OpenAI-compatible providers added on /settings
 // (vLLM, LocalAI, text-gen-webui, llama.cpp server, LiteLLM proxies, ...).
@@ -38,48 +39,13 @@ export function createOpenAICompatProvider(id: string, baseUrl: string): AIProvi
       }
     },
 
-    async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<string> {
-      const res = await fetch(`${root}/chat/completions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders(apiKey) },
-        body: JSON.stringify({
-          model: config.model,
-          messages: config.messages,
-          temperature: config.temperature ?? 0.7,
-          max_tokens: config.maxTokens ?? 1024,
-          ...(config.frequencyPenalty ? { frequency_penalty: config.frequencyPenalty } : {}),
-          ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
-          stream: true,
-        }),
-      });
-
-      if (!res.ok) throw new Error(`${id} error: ${res.status}`);
-      if (!res.body) throw new Error("No response body");
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-
-        for (const line of lines) {
-          if (line.startsWith("data: ")) {
-            const data = line.slice(6);
-            if (data === "[DONE]") return;
-            try {
-              const json = JSON.parse(data);
-              const content = json.choices?.[0]?.delta?.content;
-              if (content) yield content;
-            } catch {}
-          }
-        }
-      }
+    async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<ChatEvent> {
+      yield* streamCompletions(id, root, authHeaders(apiKey), config, localEffort(config));
     },
   };
 }
+
+// Only asked for when someone turned it up: servers that don't know the
+// parameter may refuse the request.
+export const localEffort = ({ effort }: ChatConfig) =>
+  effort && effort !== "low" ? { reasoning_effort: effort === "max" ? "high" : effort } : {};

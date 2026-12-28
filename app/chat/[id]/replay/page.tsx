@@ -22,6 +22,8 @@ export default function ReplayPage() {
   // Which message is being typed, and how much of it is out
   const [head, setHead] = useState({ index: 0, chars: 0 })
 
+  const [hidden, setHidden] = useState<string[]>([])
+
   const finished = messages.length > 0 && head.index >= messages.length
   const current = messages[head.index]
 
@@ -60,6 +62,10 @@ export default function ReplayPage() {
 
       <Thread
         items={items} cast={cast}
+        thoughts={{
+          shown: (p) => !hidden.includes(p),
+          toggle: (p) => setHidden((h) => (h.includes(p) ? h.filter((x) => x !== p) : [...h, p])),
+        }}
         avatars={Object.fromEntries([...cast, ...(judge ? [judge] : [])].map((p) => [p.id, p.avatar]))}
       >
         {items.length === 0 && (

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { resolveProvider, ChatMessage } from "@/lib/providers";
+import { collectText, resolveProvider, toEffort, ChatMessage } from "@/lib/providers";
 import { extractJson } from "@/lib/extract-json";
 
 export interface PersonaTotals {
@@ -99,21 +99,17 @@ Respond with ONLY a JSON object, no other text:
   }
 
   try {
-    let fullText = "";
-    const generator = provider.chat(
+    const verdict = provider.chat(
       {
         model: judge.model,
         messages,
         temperature: judge.temperature,
+        effort: toEffort(judge.effort),
         maxTokens: judge.maxTokens,
       },
       apiKeys[judge.provider]
     );
-    for await (const chunk of generator) {
-      fullText += chunk;
-    }
-
-    const result = extractJson(fullText);
+    const result = extractJson(await collectText(verdict));
     const scores: Array<{
       personaId: string;
       personaName: string;

@@ -411,7 +411,7 @@ interface AIProvider {
 | OpenClaw | ✅ | ignored |
 | OpenRouter, LM Studio, Ollama, custom | ✅ | ✅ |
 
-Claude and current GPT models also think before they speak, and thinking spends output tokens. For those, the arena gives each turn at least 4,096 tokens, whatever the persona's Max Tokens says.
+**Effort is the knob that still works.** Each persona gets one: low shoots from the hip, max agonises. Whatever they think on the way shows up beside what they say. Thinking spends output tokens, so thinking models get at least 4,096 tokens a turn, whatever the persona’s Max Tokens says.
 
 ---
 

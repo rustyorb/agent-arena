@@ -10,6 +10,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ArrowLeft, Save, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { Face } from '@/components/chat/face'
+import { honorsTemperature } from '@/lib/providers/knobs'
+import { Effort, EFFORTS } from '@/lib/providers/types'
+import { cn } from '@/lib/utils'
 
 interface PersonaForm {
   name: string
@@ -17,9 +20,17 @@ interface PersonaForm {
   systemPrompt: string
   position: string
   temperature: number
+  effort: Effort
   maxTokens: number
   provider: string
   model: string
+}
+
+const EFFORT_NOTES: Record<Effort, string> = {
+  low: 'Shoots from the hip',
+  medium: 'Thinks it over',
+  high: 'Works it through',
+  max: 'Agonises',
 }
 
 const PRESET_TEMPLATES = [
@@ -66,6 +77,7 @@ export default function PersonaEditorPage() {
     systemPrompt: '',
     position: '',
     temperature: 0.7,
+    effort: 'low',
     maxTokens: 1024,
     provider: 'openai',
     model: 'gpt-6.2-sol',
@@ -386,27 +398,42 @@ export default function PersonaEditorPage() {
                 </div>
               </div>
 
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="temperature">
-                    Temperature: {form.temperature}
-                  </Label>
-                  <input
-                    type="range"
-                    id="temperature"
-                    min="0"
-                    max="2"
-                    step="0.1"
-                    value={form.temperature}
-                    onChange={(e) => setForm({ ...form, temperature: parseFloat(e.target.value) })}
-                    className="w-full"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {form.provider === 'anthropic'
-                      ? 'Ignored for Claude: current models no longer take a temperature'
-                      : 'Higher = more creative, Lower = more focused'}
-                  </p>
+              <div className="space-y-2">
+                <Label id="effort-label">Effort</Label>
+                <div role="radiogroup" aria-labelledby="effort-label" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {EFFORTS.map((level) => (
+                    <button
+                      key={level} type="button" role="radio" aria-checked={form.effort === level}
+                      onClick={() => setForm({ ...form, effort: level })}
+                      className={cn('rounded-xl border px-3 py-2 text-left', form.effort === level ? 'border-ring bg-accent' : 'hover:border-input')}
+                    >
+                      <span className="block text-sm font-semibold capitalize">{level}</span>
+                      <span className="block text-xs text-muted-foreground">{EFFORT_NOTES[level]}</span>
+                    </button>
+                  ))}
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  How hard they think before speaking. Their thoughts show up beside what they say. Does nothing on models that can’t think.
+                </p>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                {honorsTemperature(form.provider, form.model) && (
+                  <div className="space-y-2">
+                    <Label htmlFor="temperature">Temperature: {form.temperature}</Label>
+                    <input
+                      type="range"
+                      id="temperature"
+                      min="0"
+                      max="2"
+                      step="0.1"
+                      value={form.temperature}
+                      onChange={(e) => setForm({ ...form, temperature: parseFloat(e.target.value) })}
+                      className="w-full accent-primary"
+                    />
+                    <p className="text-xs text-muted-foreground">Higher is looser, lower is steadier</p>
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   <Label htmlFor="maxTokens">Max Tokens</Label>
