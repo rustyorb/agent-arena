@@ -79,7 +79,7 @@ npm run build
 npm start
 ```
 
-Run on port 3000, or configure with `PORT` environment variable.
+Runs on port 3417. For another one: `npm start -- -p 8080`.
 
 ### Using PM2 (Process Manager)
 

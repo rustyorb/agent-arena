@@ -64,4 +64,4 @@ npx tsc --noEmit && npm run lint && npm run build
 npm run dev
 ```
 
-Port 3000 taken? `npm run dev -- -p 3417`. `start_arena.bat` always opens 3000.
+It runs on port 3417. For another one: `npm run dev -- -p 8080`.

@@ -41,7 +41,7 @@ npx prisma db push
 npm run dev
 ```
 
-Open http://localhost:3000, then:
+Open http://localhost:3417, then:
 
 1. **Settings:** add a key or the address of your local server, and press Test.
 2. **New chat:** pick a ready-made group. You see who runs on what, and can change it.
@@ -196,9 +196,9 @@ No. It points at a turn worth reading: someone moved, agreed, and gave no reason
 </details>
 
 <details>
-<summary><strong>Port 3000 is taken</strong></summary>
+<summary><strong>Can it run on another port?</strong></summary>
 <br>
-<code>npm run dev -- -p 3417</code>
+<code>npm run dev -- -p 8080</code>
 </details>
 
 ## For tinkerers
