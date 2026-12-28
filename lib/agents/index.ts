@@ -1,7 +1,7 @@
 // Personas played by coding agents that are logged in on this machine. They run
 // on the user's plan, through the vendor's own program. Never read or reuse the
 // login those programs store: that's not allowed, and it isn't needed.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Usage } from "../pricing";
@@ -198,7 +198,11 @@ function createAgentProvider(agent: Agent): AIProvider {
 
       // An empty place of its own per persona and chat. Not inside this repo,
       // or they'd read its instructions as theirs.
-      const home = join(homedir(), ".agent-arena", (config.cacheKey ?? "one-off").replace(/[^\w-]/g, "_"));
+      // One-off jobs, like judging, get a throwaway folder each: they can
+      // overlap, and would read each other's prompts.
+      const root = join(homedir(), ".agent-arena");
+      mkdirSync(root, { recursive: true });
+      const home = config.cacheKey ? join(root, config.cacheKey.replace(/[^\w-]/g, "_")) : mkdtempSync(join(root, "once-"));
       mkdirSync(home, { recursive: true });
       const systemFile = join(home, "system.md");
       const settingsFile = join(home, "settings.json");
@@ -242,6 +246,8 @@ function createAgentProvider(agent: Agent): AIProvider {
           const hint = /log ?in|sign|auth|credential/i.test(reason) ? ` Run "${agent.signIn}" in a terminal there.` : "";
           throw new Error(`${agent.name}: ${reason.slice(0, 300)}${hint}`);
         }
+      } finally {
+        if (!config.cacheKey) rmSync(home, { recursive: true, force: true, maxRetries: 3 });
       }
     },
   };

@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { collectText, resolveProvider, ChatMessage } from "@/lib/providers";
+import { collectText, resolveProvider, toEffort, ChatMessage } from "@/lib/providers";
 import { extractJson } from "@/lib/extract-json";
+import { FIELDS, WRITABLE, WritableField, writingPrompt } from "@/lib/persona-writer";
 
 // POST /api/personas/generate — Persona Forge
 // Generates persona fields with AI. Three modes:
 //   - seed provided: invent the persona from the seed concept
 //   - existing fields provided: keep them, fill in the rest
 //   - neither: full willy-nilly random persona
-// Body: { seed?, existing?: { name?, avatar?, systemPrompt?, position? }, provider, model, apiKeys, apiUrls? }
+// Or, with `field`, writes just that one: from the other fields if it is empty,
+// or building on what it says now. Answers { value }.
+// Body: { field?, seed?, existing?: { name?, avatar?, systemPrompt?, position? }, provider, model, apiKeys, apiUrls? }
 export async function POST(request: NextRequest) {
   const body = await request.json();
   const { seed, existing = {}, provider: providerId, model, apiKeys = {}, apiUrls = {} } = body;
@@ -21,6 +24,27 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: `Unknown provider: ${providerId}` }, { status: 400 });
   }
 
+  if (body.field) {
+    if (!WRITABLE.includes(body.field)) {
+      return NextResponse.json({ error: `Can't write ${body.field}` }, { status: 400 });
+    }
+    const { system, user } = writingPrompt(body.field, existing);
+    try {
+      const answer = await collectText(
+        provider.chat(
+          { model, messages: [{ role: "system", content: system }, { role: "user", content: user }], temperature: 1.0, maxTokens: 700 },
+          apiKeys[providerId]
+        )
+      );
+      const value = FIELDS[body.field as WritableField].read(answer);
+      if (value === undefined) throw new Error("The model answered with something else. Try again, or pick another model.");
+      return NextResponse.json({ value });
+    } catch (error) {
+      console.error("Field generation error:", error);
+      return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+    }
+  }
+
   const locked = Object.entries(existing)
     .filter(([, v]) => typeof v === "string" && v.trim() !== "")
     .map(([k, v]) => `- ${k}: ${JSON.stringify(v)}`)
@@ -29,12 +53,13 @@ export async function POST(request: NextRequest) {
   const systemPrompt = `You are the Persona Forge: a designer of vivid AI debate personas for a multi-agent conversation arena. Personas you create will argue, debate, and banter with each other.
 
 Respond with ONLY a JSON object, no other text:
-{"name":"short memorable name","avatar":"exactly one emoji","systemPrompt":"2-4 sentences written in second person ('You are ...') defining personality, speaking style, and quirks","position":"short debate stance or null","temperature":0.9}
+{"name":"short memorable name","avatar":"exactly one emoji","systemPrompt":"2-4 sentences written in second person ('You are ...') defining personality, speaking style, and quirks","position":"short debate stance or null","temperature":0.9,"effort":"low"}
 
 Rules:
 - temperature is a number between 0.0 and 2.0 matching how wild the persona is
 - systemPrompt must make the persona entertaining and DISTINCT — strong voice, strong opinions
-- avatar must be a single emoji character`;
+- avatar must be a single emoji character
+- effort is how hard they think before speaking: low, medium, high or max`;
 
   let userContent: string;
   if (seed && seed.trim()) {
@@ -72,6 +97,7 @@ Rules:
         typeof result.temperature === "number"
           ? Math.min(2, Math.max(0, result.temperature))
           : 0.9,
+      effort: toEffort(result.effort),
     };
 
     return NextResponse.json(persona);
