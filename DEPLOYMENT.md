@@ -59,12 +59,10 @@ netlify deploy --prod
 ### Docker (Coming Soon)
 
 ```dockerfile
-FROM node:18-alpine
+FROM node:22-slim
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci
 COPY . .
-RUN npx prisma generate
+RUN npm ci
 RUN npm run build
 CMD ["npm", "start"]
 ```
@@ -100,12 +98,12 @@ To upgrade from SQLite to PostgreSQL:
 ```prisma
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 ```
 
 2. Set `DATABASE_URL` environment variable
-3. Run migrations:
+3. In `lib/db.ts`, swap `PrismaBetterSqlite3` for `PrismaPg` from `@prisma/adapter-pg`
+4. Run migrations:
 ```bash
 npx prisma migrate dev
 ```

@@ -4,11 +4,12 @@ import { prisma } from '@/lib/db'
 // GET /api/personas/:id - Get a single persona
 export async function GET(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const persona = await prisma.persona.findUnique({
-      where: { id: params.id },
+      where: { id },
     })
 
     if (!persona) {
@@ -30,13 +31,14 @@ export async function GET(
 // PUT /api/personas/:id - Update a persona
 export async function PUT(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     const body = await request.json()
     
     const persona = await prisma.persona.update({
-      where: { id: params.id },
+      where: { id },
       data: {
         name: body.name,
         avatar: body.avatar || null,
@@ -62,11 +64,12 @@ export async function PUT(
 // DELETE /api/personas/:id - Delete a persona
 export async function DELETE(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params
   try {
     await prisma.persona.delete({
-      where: { id: params.id },
+      where: { id },
     })
 
     return NextResponse.json({ success: true })

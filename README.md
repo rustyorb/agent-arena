@@ -8,9 +8,9 @@
 
 *Create AI personas with unique personalities, arm them with different models, and watch them debate, discuss, interview — and get **judged** — in real time.*
 
-[![Next.js](https://img.shields.io/badge/Next.js-14.2-black?style=flat-square&logo=next.js)](https://nextjs.org/)
+[![Next.js](https://img.shields.io/badge/Next.js-16.5-black?style=flat-square&logo=next.js)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Prisma](https://img.shields.io/badge/Prisma-5-2D3748?style=flat-square&logo=prisma)](https://www.prisma.io/)
+[![Prisma](https://img.shields.io/badge/Prisma-7-2D3748?style=flat-square&logo=prisma)](https://www.prisma.io/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
 [![Providers](https://img.shields.io/badge/AI_providers-7-8A2BE2?style=flat-square)](#-ai-providers)
 [![Judge](https://img.shields.io/badge/judge-scores_ruthlessly-f59e0b?style=flat-square)](#-ai-judge--live-scoreboard)
@@ -185,7 +185,7 @@ flowchart LR
 
 | Requirement | Minimum | Notes |
 |---|---|---|
-| **Node.js** | 18+ | |
+| **Node.js** | 22.12+ | |
 | **AI access** | 1 provider | any cloud key, *or* local Ollama / LM Studio |
 
 ### Quick Start
@@ -193,7 +193,7 @@ flowchart LR
 ```bash
 git clone https://github.com/rustyorb/agent-arena.git
 cd agent-arena
-npm ci                # install from lockfile
+npm ci                # install from lockfile, builds the Prisma client
 npx prisma db push    # create the SQLite database
 npm run dev           # → http://localhost:3000
 ```
@@ -358,10 +358,10 @@ agent-arena/
 
 | Layer | Technology |
 |---|---|
-| **Framework** | [Next.js 14](https://nextjs.org/) (App Router) |
+| **Framework** | [Next.js 16](https://nextjs.org/) (App Router) |
 | **Language** | [TypeScript 5](https://www.typescriptlang.org/) |
 | **Styling** | [Tailwind CSS 3](https://tailwindcss.com/) + [shadcn/ui](https://ui.shadcn.com/) + [Radix](https://www.radix-ui.com/) |
-| **Database** | SQLite via [Prisma 5](https://www.prisma.io/) |
+| **Database** | SQLite via [Prisma 7](https://www.prisma.io/) |
 | **Speech** | Web Speech API <sub>(the browser's, free, already installed)</sub> |
 | **Icons** | [Lucide React](https://lucide.dev/) |
 
@@ -372,10 +372,10 @@ agent-arena/
 | Provider | Type | Endpoint | Auth | Models |
 |---|:---:|---|---|---|
 | **OpenRouter** | ☁️ | `openrouter.ai/api/v1` | `Bearer` | 100+ from many labs |
-| **Anthropic** | ☁️ | `api.anthropic.com/v1` | `x-api-key` | Claude family <sub>(hardcoded list)</sub> |
+| **Anthropic** | ☁️ | `api.anthropic.com/v1` | `x-api-key` | Claude family <sub>(discovered live)</sub> |
 | **OpenAI** | ☁️ | `api.openai.com/v1` | `Bearer` | GPT family |
 | **X.AI** | ☁️ | `api.x.ai/v1` | `Bearer` | Grok family |
-| **OpenClaw** | 🐾 | `localhost:18789` | `Bearer` | `openclaw:main` — speaks the **Responses API** |
+| **OpenClaw** | 🐾 | `localhost:18789` | `Bearer`, optional | `openclaw/<agentId>`, listed from your gateway — speaks the **Responses API** |
 | **LM Studio** | 🏠 | port `1234` | none | whatever you loaded |
 | **Ollama** | 🏠 | port `11434` | none | `ollama pull` and go |
 | **Your Weird Thing™** | 🛠️ | any OpenAI-compatible URL | optional | vLLM, LocalAI, text-gen-webui, llama.cpp, LiteLLM… added via **＋ Add Custom Provider** on `/settings` |
@@ -397,6 +397,20 @@ interface AIProvider {
 
 > [!NOTE]
 > **Every provider's API URL is editable on `/settings`** — prefilled with the vendor default, overridable per-browser (stored alongside your keys in `localStorage`). Ollama on another box? LM Studio on a weird port? Point and shoot. Env vars (`LMSTUDIO_URL`, `OLLAMA_URL`, `OPENCLAW_URL`) still work as server-side fallbacks.
+
+> [!IMPORTANT]
+> **OpenClaw** ships with its Responses endpoint switched off. Set `gateway.http.endpoints.responses.enabled: true` in the gateway config first. A gateway running with auth mode `none` needs no key.
+
+**Not every knob reaches every model.** The big labs have been taking them away:
+
+| | Temperature | Repetition penalties |
+|---|:---:|:---:|
+| Claude, GPT-5 and later | ignored | ignored |
+| Grok | ✅ | ignored |
+| OpenClaw | ✅ | ignored |
+| OpenRouter, LM Studio, Ollama, custom | ✅ | ✅ |
+
+Claude and current GPT models also think before they speak, and thinking spends output tokens. For those, the arena gives each turn at least 4,096 tokens, whatever the persona's Max Tokens says.
 
 ---
 
@@ -531,6 +545,7 @@ DATABASE_URL="file:./prisma/dev.db"
 npm run dev          # dev server → http://localhost:3000
 npm run build        # production build (this is the test suite, honestly)
 npm run start        # serve the build
+npm run lint         # ESLint
 npm run db:push      # sync schema to SQLite
 npm run db:studio    # Prisma Studio GUI
 ```
@@ -569,9 +584,9 @@ Import at [vercel.com/new](https://vercel.com/new), accept the Next.js defaults,
 > ```prisma
 > datasource db {
 >   provider = "postgresql"
->   url      = env("DATABASE_URL")
 > }
 > ```
+> then set `DATABASE_URL` and swap the SQLite adapter in `lib/db.ts` for `@prisma/adapter-pg`.
 
 </details>
 
@@ -579,12 +594,10 @@ Import at [vercel.com/new](https://vercel.com/new), accept the Next.js defaults,
 <summary><strong>🐳 Docker</strong></summary>
 
 ```dockerfile
-FROM node:18-alpine
+FROM node:22-slim
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci
 COPY . .
-RUN npx prisma generate
+RUN npm ci
 RUN npm run build
 EXPOSE 3000
 CMD ["npm", "start"]
@@ -626,7 +639,7 @@ And for the enterprise customers asking about our global infrastructure footprin
 
 1. **Fork** → **branch** (`feat/my-feature`) → **commit** → **PR**
 2. Before submitting:
-   - [ ] `npm run build` passes (TypeScript is the linter of record[^lint])
+   - [ ] `npm run build` and `npm run lint` pass
    - [ ] You clicked around and nothing caught fire
    - [ ] New features got a line in this README (flex responsibly)
 
@@ -680,4 +693,3 @@ MIT — do crimes<sup>†</sup> with it.
 
 [^cap]: The 20-message cap counts only debate turns — judge verdicts and human interjections don't burn the budget.
 [^voice]: Voice availability depends on your browser/OS voice inventory. Chrome ships a platoon of them; results elsewhere range from "delightful" to "haunted GPS".
-[^lint]: The repo has no ESLint config yet (`next lint` wants to interactively install one). `next build` runs full type-checking, which is what keeps the arena honest.
