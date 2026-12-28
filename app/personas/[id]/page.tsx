@@ -11,6 +11,7 @@ import { ArrowLeft, Save, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { Face } from '@/components/chat/face'
 import { LookupSettings } from '@/components/lookup-settings'
+import { VoicePicker } from '@/components/voice-picker'
 import { DIRECTORY, providerName, readsFolders } from '@/lib/providers/directory'
 import { honorsTemperature } from '@/lib/providers/knobs'
 import { Effort, EFFORTS } from '@/lib/providers/types'
@@ -31,6 +32,7 @@ interface PersonaForm {
   folder: string | null
   webSearch: boolean
   mcpServers: string | null
+  voice: string | null
 }
 
 function Writer({ field, seeded, busy, disabled, onWrite, onUndo }: {
@@ -111,6 +113,7 @@ export default function PersonaEditorPage() {
     folder: null,
     webSearch: false,
     mcpServers: null,
+    voice: null,
   })
 
   const [availableModels, setAvailableModels] = useState<Array<{ provider: string; models: any[] }>>([])
@@ -548,6 +551,8 @@ export default function PersonaEditorPage() {
                   />
                 </div>
               </div>
+
+              <VoicePicker name={form.name} value={form.voice} onChange={(voice) => setForm((prev) => ({ ...prev, voice }))} />
 
               <div className="flex gap-2 pt-4">
                 <Button type="submit" disabled={saving} className="flex-1">

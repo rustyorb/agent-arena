@@ -8,6 +8,7 @@ import { ChatStats } from '@/components/chat-stats'
 import { branchNotes, useRelatives } from '@/components/chat/branches'
 import { Face, Faces } from '@/components/chat/face'
 import { Members } from '@/components/chat/members'
+import { Podcast } from '@/components/chat/podcast'
 import { Marker, MessageTools, startTime, ThoughtLanes, Thread, ThreadItem } from '@/components/chat/thread'
 import { Transport } from '@/components/chat/transport'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -25,6 +26,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
   // Open beside the chat where there's room, tucked away where it would cover it
   const [membersOpen, setMembersOpen] = useState(() => window.matchMedia('(min-width: 1200px)').matches)
   const [stats, setStats] = useState(false)
+  const [podcast, setPodcast] = useState(false)
   // Lanes start open where there's room for them beside the bubbles
   const [lanes, setLanes] = useState<Record<string, boolean>>({})
   const [roomy] = useState(() => window.matchMedia('(min-width: 1000px)').matches)
@@ -52,6 +54,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
   }
   const avatars = Object.fromEntries([...cast, ...(judge ? [judge] : [])].map((p) => [p.id, p.avatar]))
   const speaker = cast.find((p) => p.id === live?.personaId)
+  const heard = messages.find((m) => m.id === arena.reading)?.personaName
   const items: ThreadItem[] = speaker
     ? [...messages, {
         id: 'live', personaId: speaker.id, personaName: speaker.name, model: speaker.model,
@@ -70,7 +73,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
             <span className="min-w-0">
               <span className="block truncate font-semibold">{conversation.title}</span>
               <span className="block truncate text-sm text-muted-foreground" role="status">
-                {speaker ? `${speaker.name} is ${live!.lookups.at(-1)?.status === 'running' ? 'looking something up' : live!.thinking && !live!.content ? 'thinking' : 'typing'}…` : judging ? `${judge?.name} is judging the round…` : run?.status === 'running' ? 'Talking among themselves' : cast.map((p) => p.name).join(', ')}
+                {speaker ? `${speaker.name} is ${live!.lookups.at(-1)?.status === 'running' ? 'looking something up' : live!.thinking && !live!.content ? 'thinking' : 'typing'}…` : judging ? `${judge?.name} is judging the round…` : heard ? `Listening to ${heard}` : run?.status === 'running' ? 'Talking among themselves' : cast.map((p) => p.name).join(', ')}
               </span>
             </span>
           </button>
@@ -93,6 +96,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
                 <DropdownMenuItem asChild><Link href={`/chat/${conversation.id}/compare/${(relatives.from ?? relatives.family[0]).id}`}>Compare branches</Link></DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
+              {messages.length > 0 && <DropdownMenuItem onClick={() => setPodcast(true)}>Make a podcast of it</DropdownMenuItem>}
               <DropdownMenuItem asChild><a href={exportUrl('markdown')} download>Export as Markdown</a></DropdownMenuItem>
               <DropdownMenuItem asChild><a href={exportUrl('json')} download>Export as JSON</a></DropdownMenuItem>
               <DropdownMenuItem asChild><a href={exportUrl('jsonl')} download>Export as JSONL, one message a line</a></DropdownMenuItem>
@@ -101,7 +105,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
           </DropdownMenu>
         </header>
 
-        <Thread items={items} cast={cast} avatars={avatars} thoughts={thoughts} tools={tools} notes={notes}>
+        <Thread items={items} cast={cast} avatars={avatars} thoughts={thoughts} tools={tools} notes={notes} reading={arena.reading}>
           {items.length === 0 && (
             <div className="my-auto text-center">
               <p className="text-lg font-semibold">{conversation.topic}</p>
@@ -118,6 +122,8 @@ export function GroupChat({ arena }: { arena: Arena }) {
       </div>
 
       {membersOpen && <Members arena={arena} thoughts={thoughts} onClose={() => setMembersOpen(false)} />}
+
+      <Podcast chatId={conversation.id} open={podcast} onOpenChange={setPodcast} />
 
       <Dialog open={stats} onOpenChange={setStats}>
         <DialogContent className="max-h-[85vh] overflow-y-auto">

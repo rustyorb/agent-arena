@@ -2,6 +2,7 @@
 // this makes them start theirs over.
 import { prisma } from "@/lib/db";
 import { HUMAN_ID, NARRATOR_ID } from "@/lib/outsiders";
+import { deleteClipFiles } from "@/lib/speech/clips";
 
 export const WRITTEN_BY_USER = "written by you";
 
@@ -19,6 +20,7 @@ export async function addMessage(conversationId: string, personaId: string, cont
 }
 
 export async function editMessage(conversationId: string, id: string, content: string) {
+  await deleteClipFiles({ id, conversationId }); // they say the old words
   const { count } = await prisma.message.updateMany({ where: { id, conversationId }, data: { content } });
   await prisma.agentSession.deleteMany({ where: { conversationId } });
   return count > 0;
@@ -30,6 +32,7 @@ export async function removeMessage(conversationId: string, id: string, andAfter
   const at = messages.findIndex((m) => m.id === id);
   if (at < 0) return null;
   const gone = andAfter ? messages.slice(at) : [messages[at]];
+  await deleteClipFiles({ id: { in: gone.map((m) => m.id) } });
   await prisma.message.deleteMany({ where: { id: { in: gone.map((m) => m.id) } } });
   await prisma.agentSession.deleteMany({ where: { conversationId } });
 

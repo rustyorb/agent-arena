@@ -2,12 +2,13 @@
 import { prisma } from "@/lib/db";
 import type { Going } from "@/lib/run-state";
 import { busyChats, command, cutOff } from "@/lib/runner";
+import { cancelPodcast, recording } from "@/lib/speech/podcast";
 
 export async function goingOn(): Promise<Going[]> {
   const busy = new Map(busyChats().map((c) => [c.id, c]));
   const chats = await prisma.conversation.findMany({
     where: {
-      OR: [{ id: { in: [...busy.keys()] } }, { run: { is: { status: { in: ["running", "pausing", "waiting", "scheduled"] } } } }],
+      OR: [{ id: { in: [...busy.keys(), ...recording()] } }, { run: { is: { status: { in: ["running", "pausing", "waiting", "scheduled"] } } } }],
     },
     select: { id: true, title: true, run: { select: { status: true, note: true, startAt: true } } },
   });
@@ -19,7 +20,8 @@ export async function goingOn(): Promise<Going[]> {
       busy.get(id)?.judging ? "judging"
       : run?.status === "waiting" || run?.status === "scheduled" ? run.status
       : run?.status === "running" && run.note ? "retrying" // the only note a running chat has
-      : "talking",
+      : run?.status === "running" || run?.status === "pausing" || busy.has(id) ? "talking"
+      : "recording",
   }));
 }
 
@@ -35,6 +37,7 @@ export async function stopEverything(): Promise<{ stopped: Going[]; failed: Goin
 // One chat that can't be stopped mustn't keep the others going
 async function stop(id: string): Promise<boolean> {
   try {
+    if (recording().includes(id)) cancelPodcast(id);
     await command(id, { action: "stop" });
     return true;
   } catch (error) {

@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { addMessage } from "@/lib/messages";
 import { NARRATOR_ID } from "@/lib/outsiders";
 import { chatChanged, command } from "@/lib/runner";
+import { deleteClipFiles, speechSpend } from "@/lib/speech/clips";
+import { cancelPodcast } from "@/lib/speech/podcast";
 
 export async function GET(
   request: NextRequest,
@@ -18,7 +20,7 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
-  return NextResponse.json(conversation);
+  return NextResponse.json({ ...conversation, speech: await speechSpend(id) });
 }
 
 export async function PATCH(
@@ -83,6 +85,8 @@ export async function DELETE(
   }
 
   await command(id, { action: "stop" });
+  cancelPodcast(id);
+  await deleteClipFiles({ conversationId: id });
   await prisma.conversation.delete({
     where: { id },
   });

@@ -102,7 +102,7 @@ A chat runs on the server with one loop per chat. Pages only watch and send comm
   - `lib/fact-check.ts` runs first when the judge has web search on, or a debater gave sources. A claim only holds up, or doesn't, with a page to show for it. When nothing was looked up it's an ordinary verdict, and the card says so
 - **`lib/orchestrator/turn-manager.ts`**: decides who speaks next per mode (free/debate/interview/round-robin) and builds the prompt
 - **How much history they see:** all of it, unless it outgrows the model. `contextWindow()` in `knobs.ts` has the sizes; local and custom servers use the Prompt Lab's `localContext`. The oldest messages are then dropped a quarter-window at a time (one per turn would break caching), and the speaker is reminded of their opening
-- **Money:** providers yield a `usage` event, `lib/pricing.ts` turns it into dollars, and it's stored on the message. An unknown price is `null`, never 0. `Conversation.sideCostUsd` holds what no message can: measuring, and verdicts that failed. `Conversation.budgetUsd` (default 5, 0 = none) is checked before each turn, verdict and label, so it can overshoot by one reply at most, or by one turn's worth of requests when they look things up. Vendor searches are billed on top (`usage.searches`). Prices were copied from vendor pages; update them there
+- **Money:** providers yield a `usage` event, `lib/pricing.ts` turns it into dollars, and it's stored on the message. An unknown price is `null`, never 0. `Conversation.sideCostUsd` holds what no message can: measuring, and verdicts that failed. `spentOn()` in `lib/spending.ts` adds all of it up, voices too. `Conversation.budgetUsd` (default 5, 0 = none) is checked against that before each turn, verdict, label and clip, so it can overshoot by one reply at most, or by one turn's worth of requests when they look things up. Vendor searches are billed on top (`usage.searches`). Prices were copied from vendor pages; update them there
 - **Outsiders** (`lib/outsiders.ts`) are voices that aren't members: `human` and `narrator`. The narrator shows up in prompts as `[Scene: ...]`
 - `Conversation.direction` is a standing note to everyone. It rides with the turn instruction, like whispers
 - `Message.thinking` is stored but never put in anybody's prompt, not even the thinker's
@@ -122,7 +122,7 @@ Measures how a chat develops. Off until a model is picked on that page.
 
 ### Branches (`lib/branches.ts`)
 
-- A branch is a new chat with copies of everything up to one message. `spentOn()` and `paidHere()` leave copies out. A copy keeps its tokens and cost, and `Message.originId` names the message it was first copied from. **Whatever adds up spending or counts turns against a limit has to skip messages with an `originId`** (`paidHere()` in the browser)
+- A branch is a new chat with copies of everything up to one message. A copy keeps its tokens and cost, and `Message.originId` names the message it was first copied from. **Whatever adds up spending or counts turns against a limit has to skip messages with an `originId`** (`spentOn()` on the server and `paidHere()` in the browser do)
 - `Conversation.branchedFromId` and `branchedAtId` are plain ids that may point at something deleted. Chats are relatives when they share messages, which holds without the chat in between
 - Columns added to `Conversation` or `Message` are copied by themselves. Name the ones that shouldn't be in `branchOff()`. What the Dynamics page measured comes along too, so it isn't paid for twice
 - A verdict stores the scoreboard right after it in `Message.scores`, so a branch can start from the right one. Verdicts from before that are added up from what they say
@@ -131,6 +131,20 @@ Measures how a chat develops. Off until a model is picked on that page.
 ### Export (`lib/export.ts`)
 
 JSONL and CSV are written a page of messages at a time, and take their columns from the schema, so a new `Message` column shows up by itself. JSON columns have to be added to the list in `toLine()`. CSV text that starts like a formula gets an apostrophe in front; JSONL is the exact version.
+
+### Speech (`lib/speech/`)
+
+Reading a chat aloud, and making a podcast of it. Speech isn't chat, so it doesn't go through the providers.
+
+- `engines.ts` lists the services, safe for the browser. Those that share an id with a provider share its key and address. The others (`kokoro`, `elevenlabs`, `own-speech`) keep theirs in the same two localStorage maps
+- `openai-shape.ts` covers everyone who speaks `/audio/speech`; a new one is one more entry in `DIALECTS`. `gemini.ts`, `xai.ts` and `elevenlabs.ts` have shapes of their own
+- **Every sound becomes 16-bit mono at 24 kHz** (`wav.ts`), brought to one loudness, so clips can be joined by putting them one after the other. MP3 can't be joined, so models that only make MP3 are left out
+- **`cleanForSpeech()` before anything is read.** Engines obey commands in the text (`[pause:9s]`, `<laugh>`, `|oh really?|`), so none of `< > [ ] |` may get through
+- `Persona.voice` is a `VoiceRef` as JSON. Without one, `castVoices()` gives each person in a chat a voice nobody else there has, from the service chosen in Settings (localStorage `agent-arena-speech`)
+- A `Clip` is one message in one voice: a row with its cost, and a file in `~/.agent-arena/audio`. Its key has the exact words in it, because messages can be edited. Call `deleteClipFiles()` before deleting messages: the rows cascade, the files don't
+- Clip costs count towards `Conversation.budgetUsd`
+- `podcast.ts` makes the missing clips, three at a time, in a job on `globalThis`. There's no podcast file: the WAV is put together while it's being sent
+- `reader.ts` is the only thing in the page that makes a sound. It reads one line at a time, makes one ahead, and gives way when another tab starts. When a service fails it falls back to the browser's voices in `lib/voice.ts`
 
 ### State Management
 
@@ -151,6 +165,12 @@ Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena
 | `/api/conversations/[id]/export` | GET | Export conversation (?format=markdown\|json\|jsonl\|csv) |
 | `/api/conversations/[id]/branches` | GET, POST | A chat's relatives / branch off. Body: `{messageId}` |
 | `/api/runs/stop` | GET, POST | What is going or due in any chat / stop all of it → `{stopped, failed}` |
+| `/api/conversations/[id]/podcast` | GET, POST, DELETE | How far along it is, start it (or with `quote: true`, only its length and price), cancel it |
+| `/api/conversations/[id]/podcast/file` | GET | The finished podcast, a WAV |
+| `/api/messages/[id]/speech` | POST | Has a message read aloud, once. Body: `{speech?: {engine, model}, apiKeys, apiUrls}` → `{clip: {id, seconds} \| null}` |
+| `/api/clips/[id]` | GET | That clip, a WAV |
+| `/api/voices` | POST | A speech service's models, voices and prices. `test: true` checks the key too |
+| `/api/voices/listen` | POST | Tries a voice out |
 | `/api/personas` | GET, POST | List/create personas |
 | `/api/personas/[id]` | GET, PUT, DELETE | Single persona CRUD |
 | `/api/models` | GET | Fetch available models from all providers |
@@ -188,6 +208,7 @@ The app is a group chat. `components/app-frame.tsx` puts every page in a messeng
 - `components/chat/sources.tsx`: citations, the sources row, and what they looked up
 - `components/lookup-settings.tsx`: the persona page's web search switch and MCP picks, with the warning about using both
 - `components/chat/face.tsx`: avatars
+- `components/chat/podcast.tsx`: the podcast dialog
 - `components/chat-stats.tsx`: the Statistics dialog
 
 Each member's colour comes from their place in the cast: a `seat-N` class in `globals.css` sets `--c`, and `.who`, `.face` and `.bubble` derive from it. Those rules sit outside Tailwind's layers on purpose, because the class names are built at runtime and would be purged.
@@ -198,7 +219,7 @@ shadcn/ui (new-york style) with Radix primitives in `components/ui/`. Dark by de
 
 - `lib/persona-writer.ts` — writes one persona field at a time (the buttons in the persona editor): from the other fields when it's empty, building on the text when it isn't. A new field needs an entry in `FIELDS`: what to ask, and how to read the answer
 - `lib/matchups.ts` — Instant Matchup presets (personas + topic + mode + optional judge per preset)
-- `lib/voice.ts` — Voice Mode: Web Speech API TTS with a deterministic per-persona voice/pitch/rate (hash of persona ID)
+- `lib/voice.ts` — the browser's own voices (Web Speech API), for when no speech service is set up or it fails
 - `lib/blind.ts` — swaps names for stand-ins and back, for models that score or label
 - `lib/suggest.ts` — which connected model to suggest for reading along
 

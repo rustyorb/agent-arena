@@ -14,6 +14,7 @@ import { stripLeadingLabels } from "@/lib/sanitize";
 import { advance, type Broadcast, type Progress } from "@/lib/run-state";
 import { asHeard, Pages } from "@/lib/sources";
 import { speak } from "@/lib/speak";
+import { spentOn } from "@/lib/spending";
 
 export interface TurnRequest {
   conversationId: string;
@@ -49,11 +50,6 @@ export function settle(provider: string, model: string, usage: Usage[], price?: 
     costUsd: usage.length === 0 || costs.includes(null) ? null : costs.reduce<number>((n, c) => n + c!, 0),
   };
 }
-
-// Everything a chat has cost: its messages, and what was spent around them.
-// What a branch took along was paid for in the chat it came from.
-export const spentOn = (chat: { sideCostUsd: number; messages: Array<{ costUsd: number | null; originId: string | null }> }) =>
-  chat.messages.reduce((sum, m) => sum + (m.originId ? 0 : m.costUsd ?? 0), chat.sideCostUsd);
 
 // Works out who speaks next and has them speak. Yields progress as it happens
 // and saves the message at the end. An aborted turn is not saved.
@@ -102,7 +98,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   // The budget is checked against what this turn costs before a word comes
   // back, so the most it can overshoot is one reply.
   if (conversation.budgetUsd > 0) {
-    const spent = spentOn(conversation);
+    const spent = await spentOn(conversationId);
     const prompt = messages.reduce((n, m) => n + estimateTokens(m.content), 0);
     const last = conversation.messages.findLast((m) => m.personaId === speaker.id && !m.isJudge);
     const ahead = promptCost(speaker.provider, speaker.model, prompt, facts.price, last) ?? 0;

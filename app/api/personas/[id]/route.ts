@@ -3,6 +3,7 @@ import { readsFolders } from '@/lib/providers/directory'
 import { prisma } from '@/lib/db'
 import { lookupFields } from '@/lib/lookups'
 import { toEffort } from '@/lib/providers/types'
+import { voiceColumn } from '@/lib/speech/engines'
 import { personaChanged } from '@/lib/runner'
 
 // GET /api/personas/:id - Get a single persona
@@ -55,6 +56,7 @@ export async function PUT(
         model: body.model,
         folder: readsFolders(body.provider) ? body.folder || null : null,
         ...lookupFields(body),
+        voice: voiceColumn(body.voice),
       },
     })
 

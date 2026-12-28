@@ -58,7 +58,9 @@ function Budget({ arena }: { arena: Arena }) {
         {limit > 0 ? '' : 'No limit set. '}
         {conversation!.sideCostUsd >= 0.01 && `${dollars(conversation!.sideCostUsd)} of it went to reading along, or to verdicts that failed. `}
         {cached > 0 && `${Math.round((cached / read) * 100)}% of what they re-read came from cache. `}
-        {spend.unpriced > 0 && `${spend.unpriced} turns ran on models with no known price and aren’t counted.`}
+        {spend.unpriced > 0 && `${spend.unpriced} turns ran on models with no known price and aren’t counted. `}
+        {spend.speech.total > 0 && `${dollars(spend.speech.total)} of it went to voices. `}
+        {spend.speech.unpriced > 0 && `${spend.speech.unpriced} lines were read by a service with no known price and aren’t counted.`}
       </p>
     </section>
   )

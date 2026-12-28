@@ -21,6 +21,7 @@ model Persona {
   folder       String?  // for agent personas: name of the ARENA_FOLDERS entry they may read
   webSearch    Boolean  @default(false) // may search the web
   mcpServers   String?  // JSON array, names of the MCP servers they may use
+  voice        String?  // JSON VoiceRef; null = one is picked for them in each chat
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -73,6 +74,21 @@ model Message {
   label          TurnLabel?
   vectors        TurnVectors?
   createdAt      DateTime     @default(now())
+  clips          Clip[]
+}
+
+// A message read aloud in one voice. The sound itself is
+// ~/.agent-arena/audio/<id>.wav, and can be made again if it's gone.
+model Clip {
+  id        String   @id
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  voiceKey  String   // hash of the voice and the exact words
+  seconds   Float
+  costUsd   Float?   // null = unknown price, 0 = free
+  createdAt DateTime @default(now())
+
+  @@unique([messageId, voiceKey])
 }
 
 // What a small model made of one turn. Can be made again at any time.
