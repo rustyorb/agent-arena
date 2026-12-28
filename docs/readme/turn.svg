@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 372" role="img" aria-label="How one turn goes: the chat so far, your notes and what they look up go to whoever speaks next, on their own model. The reply goes back into the chat, and after a round the judge scores it.">
+<style>
+text{font-family:"Schibsted Grotesk","Segoe UI",system-ui,sans-serif;fill:#f0f0f0}.s{fill:#a3a3a3;font-size:16px}.h{font-size:20px;font-weight:700}
+.box{fill:#1c1c1c;stroke:#343434}.line{fill:none;stroke:#3a3a3a;stroke-width:2}.run{fill:none;stroke:#83c96f;stroke-width:3;stroke-linecap:round;stroke-dasharray:46 1500;animation:go 7s linear infinite}
+@keyframes go{from{stroke-dashoffset:46}to{stroke-dashoffset:-1454}}
+.m{animation:up 8s infinite}.m2{animation-delay:-6s}.m3{animation-delay:-4s}.m4{animation-delay:-2s}@keyframes up{0%,22%{opacity:1}28%,96%{opacity:.38}100%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.run,.m{animation:none}.run{stroke-dasharray:none;opacity:.35}}
+</style>
+<rect width="1200" height="372" rx="18" fill="#121212"/>
+<path class="line" d="M292 92H420M292 186H420M292 280H420M640 186H740M990 186H1130V338H150V322"/><path class="run" d="M292 186H420M640 186H740M990 186H1130V338H150V322"/>
+<rect class="box" x="32" y="56" width="260" height="72" rx="14"/><text class="h" x="52" y="87">What you slip in</text><text class="s" x="52" y="111">whispers, scenes, a new topic</text>
+<rect class="box" x="32" y="150" width="260" height="72" rx="14"/><text class="h" x="52" y="181">What they look up</text><text class="s" x="52" y="205">the web, your notes, a folder</text>
+<rect class="box" x="32" y="244" width="260" height="78" rx="14"/><text class="h" x="52" y="277">The chat so far</text><text class="s" x="52" y="301">all of it, until it won’t fit</text>
+<rect class="box" x="420" y="74" width="220" height="224" rx="14"/><text class="h" x="442" y="108">Who’s next?</text><text class="s" x="442" y="136">free talk</text><text class="s" x="442" y="162">debate</text><text class="s" x="442" y="188">interview</text><text class="s" x="442" y="214">round robin</text><text class="s" x="442" y="250" style="fill:#83c96f">or whoever you</text><text class="s" x="442" y="272" style="fill:#83c96f">point at</text>
+<g><rect class="box" x="740" y="42" width="250" height="288" rx="14"/><text class="h" x="762" y="76">On their own model</text></g>
+<g class="m"><circle cx="776" cy="116" r="11" fill="#83c96f"/><text class="s" x="800" y="122">Claude</text></g><g class="m m2"><circle cx="776" cy="166" r="11" fill="#f48fb3"/><text class="s" x="800" y="172">Gemini</text></g><g class="m m3"><circle cx="776" cy="216" r="11" fill="#d9d6cc"/><text class="s" x="800" y="222">GPT</text></g><g class="m m4"><circle cx="776" cy="266" r="11" fill="#f4716b"/><text class="s" x="800" y="272">Qwen, on your desk</text></g>
+<text class="s" x="1016" y="132">After a round</text><text class="h" x="1016" y="158">the judge</text><text class="s" x="1016" y="216">checks facts,</text><text class="s" x="1016" y="238">gives marks</text>
+</svg>
