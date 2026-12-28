@@ -133,6 +133,7 @@ shadcn/ui (new-york style) with Radix primitives in `components/ui/`. Dark by de
 
 ### Additional Components
 
+- `lib/persona-writer.ts` — writes one persona field at a time (the buttons in the persona editor): from the other fields when it's empty, building on the text when it isn't. A new field needs an entry in `FIELDS`: what to ask, and how to read the answer
 - `lib/matchups.ts` — Instant Matchup presets (personas + topic + mode + optional judge per preset)
 - `lib/voice.ts` — Voice Mode: Web Speech API TTS with a deterministic per-persona voice/pitch/rate (hash of persona ID)
 - `lib/extract-json.ts` — pulls the first JSON object out of a model response (used by judge + persona-generate routes)

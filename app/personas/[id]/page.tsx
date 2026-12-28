@@ -13,6 +13,8 @@ import { Face } from '@/components/chat/face'
 import { DIRECTORY, isAgent, providerName } from '@/lib/providers/directory'
 import { honorsTemperature } from '@/lib/providers/knobs'
 import { Effort, EFFORTS } from '@/lib/providers/types'
+import { useToast } from '@/hooks/use-toast'
+import { FIELDS, WritableField } from '@/lib/persona-writer'
 import { cn } from '@/lib/utils'
 
 interface PersonaForm {
@@ -26,6 +28,26 @@ interface PersonaForm {
   provider: string
   model: string
   folder: string | null
+}
+
+function Writer({ field, seeded, busy, disabled, onWrite, onUndo }: {
+  field: WritableField; seeded: boolean; busy: boolean; disabled: boolean; onWrite: () => void; onUndo?: () => void
+}) {
+  const verb = FIELDS[field].setting ? 'Pick for me' : seeded ? 'Build on this' : 'Write it'
+  return (
+    <span className="flex items-center gap-3 text-xs text-muted-foreground">
+      {onUndo && !busy && (
+        <button type="button" onClick={onUndo} disabled={disabled} className="underline-offset-2 hover:text-foreground hover:underline">Undo</button>
+      )}
+      <button
+        type="button" onClick={onWrite} disabled={disabled} aria-label={`${verb}: ${FIELDS[field].label}`}
+        title={seeded ? 'Uses what you wrote as the starting point' : 'Works from everything else you’ve filled in'}
+        className="flex items-center gap-1 rounded-full px-2 py-0.5 hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+      >
+        <Sparkles className={cn('h-3 w-3', busy && 'animate-pulse')} />{busy ? 'Writing' : verb}
+      </button>
+    </span>
+  )
 }
 
 const EFFORT_NOTES: Record<Effort, string> = {
@@ -94,6 +116,11 @@ export default function PersonaEditorPage() {
   const [seed, setSeed] = useState('')
   const [forging, setForging] = useState(false)
 
+  // Single-field writing
+  const [writing, setWriting] = useState<WritableField | null>(null)
+  const [undo, setUndo] = useState<Partial<Record<WritableField, string | number>>>({})
+  const { toast } = useToast()
+
   useEffect(() => {
     fetch('/api/folders').then((res) => res.json()).then(setFolders).catch(() => {})
     loadModels()
@@ -125,6 +152,16 @@ export default function PersonaEditorPage() {
     }
     
     setAvailableModels(allModels)
+
+    // Start a new persona on something that's actually connected
+    const usable = allModels.filter((m) => m.models.length > 0)
+    if (isNew && usable.length > 0) {
+      setForm((prev) =>
+        usable.some((m) => m.provider === prev.provider)
+          ? prev
+          : { ...prev, provider: usable[0].provider, model: usable[0].models[0].id }
+      )
+    }
   }
 
   const loadPersona = async () => {
@@ -156,29 +193,76 @@ export default function PersonaEditorPage() {
       if (response.ok) {
         router.push('/personas')
       } else {
-        alert('Failed to save persona')
+        toast({ title: 'The persona was not saved', variant: 'destructive' })
       }
     } catch (error) {
       console.error('Failed to save persona:', error)
-      alert('Failed to save persona')
+      toast({ title: 'The persona was not saved', variant: 'destructive' })
     } finally {
       setSaving(false)
     }
   }
 
-  const handleForge = async () => {
-    if (!form.provider || !form.model) {
-      alert('Pick a provider and model below first — the Forge uses it to generate.')
-      return
+  // The model picked for the persona does the writing
+  const writerReady = () => {
+    if (form.provider && form.model) return true
+    toast({ title: 'Pick a model first', description: 'The provider and model below do the writing.', variant: 'destructive' })
+    return false
+  }
+
+  const askWriter = async (what: object) => {
+    const stored = (key: string) => JSON.parse(localStorage.getItem(key) || '{}')
+    const response = await fetch('/api/personas/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...what,
+        provider: form.provider,
+        model: form.model,
+        apiKeys: stored('agent-arena-keys'),
+        apiUrls: stored('agent-arena-urls'),
+      }),
+    })
+    const answer = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(answer.error || 'No answer from the model.')
+    return answer
+  }
+
+  // Writes one field: from the others if it's empty, or building on what it says
+  const write = async (field: WritableField) => {
+    if (writing || !writerReady()) return
+    const before = form[field]
+    setWriting(field)
+    try {
+      const { value } = await askWriter({ field, existing: { ...form, avatar: form.avatar === '🤖' ? '' : form.avatar } })
+      setForm(prev => ({ ...prev, [field]: value }))
+      setUndo(prev => ({ ...prev, [field]: before }))
+    } catch (error) {
+      toast({ title: `Could not write the ${FIELDS[field].label.toLowerCase()}`, description: (error as Error).message, variant: 'destructive' })
+    } finally {
+      setWriting(null)
     }
+  }
+
+  const writer = (field: WritableField) => (
+    <Writer
+      field={field}
+      seeded={!FIELDS[field].setting && String(form[field] ?? '').trim() !== '' && form[field] !== '🤖'}
+      busy={writing === field}
+      disabled={writing !== null || forging}
+      onWrite={() => write(field)}
+      onUndo={field in undo ? () => {
+        setForm(prev => ({ ...prev, [field]: undo[field] }))
+        setUndo(({ [field]: _, ...rest }) => rest)
+      } : undefined}
+    />
+  )
+
+  const handleForge = async () => {
+    if (!writerReady()) return
     setForging(true)
 
     try {
-      const keysStr = localStorage.getItem('agent-arena-keys')
-      const apiKeys = keysStr ? JSON.parse(keysStr) : {}
-      const urlsStr = localStorage.getItem('agent-arena-urls')
-      const apiUrls = urlsStr ? JSON.parse(urlsStr) : {}
-
       // Only pass fields the user actually filled in (default avatar 🤖 doesn't count)
       const existing = {
         name: form.name,
@@ -187,25 +271,7 @@ export default function PersonaEditorPage() {
         position: form.position,
       }
 
-      const response = await fetch('/api/personas/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          seed,
-          existing,
-          provider: form.provider,
-          model: form.model,
-          apiKeys,
-          apiUrls,
-        }),
-      })
-
-      if (!response.ok) {
-        const err = await response.json().catch(() => ({}))
-        throw new Error(err.error || 'Generation failed')
-      }
-
-      const generated = await response.json()
+      const generated = await askWriter({ seed, existing })
       setForm(prev => ({
         ...prev,
         name: generated.name,
@@ -213,10 +279,10 @@ export default function PersonaEditorPage() {
         systemPrompt: generated.systemPrompt,
         position: generated.position,
         temperature: generated.temperature,
+        effort: generated.effort,
       }))
     } catch (error) {
-      console.error('Forge failed:', error)
-      alert(`Forge failed: ${(error as Error).message}`)
+      toast({ title: 'The Forge came up empty', description: (error as Error).message, variant: 'destructive' })
     } finally {
       setForging(false)
     }
@@ -322,7 +388,7 @@ export default function PersonaEditorPage() {
             <CardContent className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label htmlFor="name">Name *</Label>
+                  <div className="flex items-center justify-between"><Label htmlFor="name">Name *</Label>{writer('name')}</div>
                   <Input
                     id="name"
                     value={form.name}
@@ -332,7 +398,7 @@ export default function PersonaEditorPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="avatar">Avatar (emoji)</Label>
+                  <div className="flex items-center justify-between"><Label htmlFor="avatar">Avatar (emoji)</Label>{writer('avatar')}</div>
                   <Input
                     id="avatar"
                     value={form.avatar}
@@ -343,7 +409,7 @@ export default function PersonaEditorPage() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="systemPrompt">System Prompt *</Label>
+                <div className="flex items-center justify-between"><Label htmlFor="systemPrompt">System prompt *</Label>{writer('systemPrompt')}</div>
                 <Textarea
                   id="systemPrompt"
                   value={form.systemPrompt}
@@ -355,7 +421,7 @@ export default function PersonaEditorPage() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="position">Debate Position (optional)</Label>
+                <div className="flex items-center justify-between"><Label htmlFor="position">Position (optional)</Label>{writer('position')}</div>
                 <Input
                   id="position"
                   value={form.position}
@@ -423,7 +489,7 @@ export default function PersonaEditorPage() {
               )}
 
               <div className="space-y-2">
-                <Label id="effort-label">Effort</Label>
+                <div className="flex items-center justify-between"><Label id="effort-label">Effort</Label>{writer('effort')}</div>
                 <div role="radiogroup" aria-labelledby="effort-label" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {EFFORTS.map((level) => (
                     <button
@@ -444,7 +510,7 @@ export default function PersonaEditorPage() {
               <div className="grid gap-4 md:grid-cols-2">
                 {honorsTemperature(form.provider, form.model) && (
                   <div className="space-y-2">
-                    <Label htmlFor="temperature">Temperature: {form.temperature}</Label>
+                    <div className="flex items-center justify-between"><Label htmlFor="temperature">Temperature: {form.temperature}</Label>{writer('temperature')}</div>
                     <input
                       type="range"
                       id="temperature"
@@ -460,7 +526,7 @@ export default function PersonaEditorPage() {
                 )}
 
                 <div className="space-y-2">
-                  <Label htmlFor="maxTokens">Max Tokens</Label>
+                  <div className="flex items-center justify-between"><Label htmlFor="maxTokens">Max tokens</Label>{writer('maxTokens')}</div>
                   <Input
                     type="number"
                     id="maxTokens"
