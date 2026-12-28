@@ -49,6 +49,7 @@ export const ollama: AIProvider = {
         think,
         options: {
           temperature: config.temperature ?? 0.7,
+          ...(config.contextTokens ? { num_ctx: config.contextTokens } : {}),
           num_predict: think ? thinkingTokenBudget(config) : config.maxTokens ?? 1024,
           ...(config.frequencyPenalty ? { frequency_penalty: config.frequencyPenalty, repeat_penalty: 1.15 } : {}),
           ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
@@ -63,7 +64,13 @@ export const ollama: AIProvider = {
       if (json.error) throw new Error(`Ollama error: ${json.error}`);
       if (json.message?.thinking) yield { type: "thinking", text: json.message.thinking };
       if (json.message?.content) yield { type: "text", text: json.message.content };
-      if (json.done) return;
+      if (json.done) {
+        yield {
+          type: "usage",
+          usage: { input: json.prompt_eval_count ?? 0, output: json.eval_count ?? 0, cached: 0, cacheWrite: 0 },
+        };
+        return;
+      }
     }
   },
 };

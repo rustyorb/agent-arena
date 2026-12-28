@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { collectText, resolveProvider, toEffort, ChatMessage } from "@/lib/providers";
+import { resolveProvider, toEffort, ChatMessage } from "@/lib/providers";
+import type { Usage } from "@/lib/pricing";
+import { settle } from "@/lib/turn";
 import { extractJson } from "@/lib/extract-json";
 
 export interface PersonaTotals {
@@ -109,7 +111,13 @@ Respond with ONLY a JSON object, no other text:
       },
       apiKeys[judge.provider]
     );
-    const result = extractJson(await collectText(verdict));
+    let text = "";
+    const usage: Usage[] = [];
+    for await (const event of verdict) {
+      if (event.type === "text") text += event.text;
+      if (event.type === "usage") usage.push(event.usage);
+    }
+    const result = extractJson(text);
     const scores: Array<{
       personaId: string;
       personaName: string;
@@ -169,6 +177,7 @@ Respond with ONLY a JSON object, no other text:
           model: `${judge.provider}/${judge.model}`,
           content: verdictText,
           isJudge: true,
+          ...settle(judge.provider, judge.model, usage),
         },
       }),
       prisma.conversation.update({

@@ -49,8 +49,9 @@ export const xai: AIProvider = {
         max_output_tokens: thinkingTokenBudget(config),
         reasoning: { effort: config.effort === "max" ? "xhigh" : config.effort ?? "low", summary: "auto" },
         store: false,
+        prompt_cache_key: config.cacheKey,
       },
-      dropping("reasoning", "temperature")
+      { fallbacks: dropping("reasoning", "temperature") }
     );
   },
 };

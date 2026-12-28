@@ -6,3 +6,21 @@ export const OPENAI_REASONING = /^(ft:)?(gpt-([5-9]|\d\d)|o\d)/;
 
 export const honorsTemperature = (provider: string, model: string) =>
   provider !== "anthropic" && !(provider === "openai" && OPENAI_REASONING.test(model));
+
+// Context window, in tokens. Cautious where we can't be sure: overshooting
+// fails the turn, undershooting only forgets a little early.
+export function contextWindow(provider: string, model: string, localContext: number): number {
+  switch (provider) {
+    case "anthropic":
+      return /haiku-4-5|opus-4-5/.test(model) ? 200_000 : 1_000_000;
+    case "openai":
+      return /gpt-4o/.test(model) ? 128_000 : /gpt-5\.[1-4]/.test(model) ? 400_000 : 1_000_000;
+    case "xai":
+      return /grok-4\.(3|20)/.test(model) ? 1_000_000 : 500_000;
+    case "openrouter":
+    case "openclaw":
+      return 128_000;
+    default:
+      return localContext;
+  }
+}

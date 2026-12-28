@@ -1,3 +1,4 @@
+import { estimateTokens } from '../pricing'
 import { ChatMessage } from '../providers/types'
 import { ConductorSettings, DEFAULT_CONDUCTOR, MODE_SEASONING } from '../conductor'
 
@@ -71,7 +72,7 @@ export class TurnManager {
   // The turn instruction comes back separately. It moves to a new place every
   // turn, so baking it into the history would keep any prompt cache from
   // matching.
-  buildPrompt(persona: Persona): { messages: ChatMessage[]; instruction?: string } {
+  buildPrompt(persona: Persona, historyTokens?: number): { messages: ChatMessage[]; instruction?: string } {
     const messages: ChatMessage[] = []
 
     messages.push({
@@ -88,7 +89,8 @@ export class TurnManager {
     }
 
     // Collapse history into alternating own/others blocks
-    const recentHistory = this.history.slice(-this.conductor.historyDepth)
+    const recentHistory = this.recallable(historyTokens)
+    const forgotten = this.history.length - recentHistory.length
     const blocks: Array<{ own: boolean; content: string }> = []
     for (const msg of recentHistory) {
       const own = msg.personaId === persona.id
@@ -103,7 +105,9 @@ export class TurnManager {
 
     // Topic reminder seeds the context. Merged into the first user block when
     // possible so the sequence always starts user-first with no doubled roles.
-    const topicLine = `[The conversation topic: "${this.topic}"]`
+    let topicLine = `[The conversation topic: "${this.topic}"]`
+    const opening = this.history.slice(0, forgotten).find(m => m.personaId === persona.id)
+    if (opening) topicLine += `\n\n[Earlier parts of the conversation are left out. You opened with: "${opening.content}"]`
     if (!blocks[0].own) {
       blocks[0].content = `${topicLine}\n\n${blocks[0].content}`
     } else {
@@ -126,8 +130,24 @@ export class TurnManager {
     return { messages, instruction: alone ? undefined : instruction }
   }
 
-  shouldContinue(): boolean {
-    return this.history.length < this.conductor.messageCap
+  // The part of the history this speaker gets to see. When it outgrows the
+  // context, the oldest messages go in big steps, a quarter of the room at a
+  // time. Dropping one per turn would change the start of every prompt, and a
+  // prompt cache only matches from the start.
+  private recallable(room?: number): Message[] {
+    const { historyDepth } = this.conductor
+    const history = historyDepth ? this.history.slice(-historyDepth) : this.history
+    if (!room) return history
+
+    const sizes = history.map(m => estimateTokens(m.personaName + m.content))
+    const total = sizes.reduce((a, b) => a + b, 0)
+    if (total <= room) return history
+
+    const step = room / 4
+    let toDrop = Math.ceil((total - room) / step) * step
+    let start = 0
+    while (toDrop > 0 && start < history.length - 1) toDrop -= sizes[start++]
+    return history.slice(start)
   }
 
   private buildSystemPrompt(persona: Persona): string {

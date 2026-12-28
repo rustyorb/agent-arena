@@ -1,3 +1,5 @@
+import type { Usage } from "../pricing";
+
 export interface Model {
   id: string;
   name: string;
@@ -25,6 +27,8 @@ export interface ChatConfig {
   // cache has to stop just before it.
   instruction?: string;
   effort?: Effort;
+  cacheKey?: string; // same for every turn that shares a prompt prefix
+  contextTokens?: number; // room to ask a local server for
   temperature?: number;
   maxTokens?: number;
   // Anti-repetition sampling penalties (0-2). Applied by OpenAI-compatible
@@ -37,7 +41,8 @@ export interface ChatConfig {
 
 export type ChatEvent =
   | { type: "text"; text: string }
-  | { type: "thinking"; text: string };
+  | { type: "thinking"; text: string }
+  | { type: "usage"; usage: Usage };
 
 export interface AIProvider {
   name: string;

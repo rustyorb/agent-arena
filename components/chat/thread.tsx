@@ -4,17 +4,27 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown } from 'lucide-react'
 import { Face, seatClass } from '@/components/chat/face'
 import { looksLikeAsciiArt } from '@/lib/ascii-art'
+import { dollars } from '@/lib/pricing'
 import { ArenaMessage, CastMember, HUMAN_ID } from '@/lib/use-arena'
 import { cn } from '@/lib/utils'
 
 export interface ThreadItem extends Pick<ArenaMessage, 'id' | 'personaId' | 'personaName' | 'model' | 'content' | 'thinking' | 'isJudge' | 'createdAt'> {
   typing?: boolean // still being written
+  costUsd?: number | null
+  inputTokens?: number | null
+  cachedTokens?: number | null
+  outputTokens?: number | null
 }
 
 // "anthropic/claude-opus-5-5" and "org/some-model" both read as their last part
 export const shortModel = (model: string) => model.split('/').pop() || model
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+
+const receipt = ({ inputTokens, cachedTokens, outputTokens }: ThreadItem) =>
+  outputTokens
+    ? `${inputTokens!.toLocaleString()} tokens read${cachedTokens ? ` (${cachedTokens.toLocaleString()} from cache)` : ''}, ${outputTokens.toLocaleString()} written`
+    : undefined
 
 const dayName = (iso: string) => {
   const day = new Date(iso).toDateString()
@@ -166,7 +176,11 @@ export function Thread({ items, cast, avatars, thoughts, children }: {
                             {lane ? 'Hide thoughts' : 'Show thoughts'}
                           </button>
                         ) : <span />}
-                        {!item.typing && <time>{time(item.createdAt)}</time>}
+                        {!item.typing && (
+                          <time title={receipt(item)}>
+                            {item.costUsd ? `${dollars(item.costUsd)}, ` : ''}{time(item.createdAt)}
+                          </time>
+                        )}
                       </div>
                     )}
                   </div>

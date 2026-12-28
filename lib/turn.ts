@@ -1,7 +1,10 @@
 import { prisma } from "@/lib/db";
 import { ConductorSettings, resolveConductor } from "@/lib/conductor";
 import { TurnManager, TurnManagerConfig } from "@/lib/orchestrator/turn-manager";
+import { costOf, dollars, estimateTokens, Usage } from "@/lib/pricing";
 import { ChatEvent, resolveProvider, toEffort } from "@/lib/providers";
+import { thinkingTokenBudget } from "@/lib/providers/http";
+import { contextWindow } from "@/lib/providers/knobs";
 import { stripLeadingLabels } from "@/lib/sanitize";
 
 export interface TurnRequest {
@@ -17,13 +20,25 @@ export type TurnEvent =
   | { type: "persona"; data: { id: string; name: string; avatar: string | null; model: string; whispered: boolean } }
   | { type: "thinking"; data: string }
   | { type: "content"; data: string }
-  | { type: "done"; data: { personaId: string; content: string } };
+  | { type: "done"; data: { personaId: string; content: string; costUsd: number | null } };
 
 // For problems with the request itself, before any model is involved
 export class TurnRefused extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
   }
+}
+
+// Message columns for what a turn used. One entry per request it took.
+export function settle(provider: string, model: string, usage: Usage[]) {
+  const sum = (pick: (u: Usage) => number) => usage.reduce((n, u) => n + pick(u), 0);
+  const costs = usage.map((u) => costOf(provider, model, u));
+  return {
+    inputTokens: sum((u) => u.input),
+    cachedTokens: sum((u) => u.cached),
+    outputTokens: sum((u) => u.output),
+    costUsd: usage.length === 0 || costs.includes(null) ? null : costs.reduce<number>((n, c) => n + c!, 0),
+  };
 }
 
 // Works out who speaks next and has them speak. Yields progress as it happens
@@ -56,7 +71,23 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   });
   const next = turnManager.getNextSpeaker();
   const speaker = cast.find((p) => p.id === next.id)!;
-  const { messages, instruction } = turnManager.buildPrompt(speaker);
+
+  const effort = toEffort(speaker.effort);
+  const window = contextWindow(speaker.provider, speaker.model, conductor.localContext);
+  const reply = effort === "low" ? speaker.maxTokens : thinkingTokenBudget({ effort, maxTokens: speaker.maxTokens });
+  const room = Math.max(1000, window * 0.9 - reply - estimateTokens(speaker.systemPrompt + conductor.styleSuffix));
+  const { messages, instruction } = turnManager.buildPrompt(speaker, room);
+
+  // The budget is checked against what this turn costs before a word comes
+  // back, so the most it can overshoot is one reply.
+  if (conversation.budgetUsd > 0) {
+    const spent = conversation.messages.reduce((sum, m) => sum + (m.costUsd ?? 0), 0);
+    const prompt = messages.reduce((n, m) => n + estimateTokens(m.content), 0);
+    const ahead = costOf(speaker.provider, speaker.model, { input: prompt, cached: 0, cacheWrite: 0, output: 0 }) ?? 0;
+    if (spent + ahead > conversation.budgetUsd) {
+      throw new TurnRefused(`This chat has reached its ${dollars(conversation.budgetUsd)} budget. Raise it in the members panel to go on.`, 402);
+    }
+  }
 
   // Whisper: secretly steer one persona's next turn, and only theirs
   const whispered = Boolean(whisper?.note) && whisper?.personaId === speaker.id;
@@ -74,13 +105,16 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
 
   let content = "";
   let thinking = "";
+  const usage: Usage[] = [];
   const speak = (maxTokens: number): AsyncGenerator<ChatEvent> =>
     provider.chat(
       {
         model: speaker.model,
         messages,
         instruction,
-        effort: toEffort(speaker.effort),
+        effort,
+        cacheKey: `${conversationId}:${speaker.id}`,
+        contextTokens: provider.requiresKey ? undefined : window,
         temperature: speaker.temperature,
         maxTokens,
         frequencyPenalty: conductor.frequencyPenalty,
@@ -99,6 +133,8 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
       if (event.type === "thinking") {
         thinking += event.text;
         yield { type: "thinking", data: event.text };
+      } else if (event.type === "usage") {
+        usage.push(event.usage);
       } else {
         content += event.text;
         yield { type: "content", data: event.text };
@@ -112,8 +148,10 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   // Kill the label feedback loop before it enters the transcript
   content = stripLeadingLabels(content, speaker.name);
 
+  const bill = settle(speaker.provider, speaker.model, usage);
   await prisma.message.create({
     data: {
+      ...bill,
       conversationId,
       personaId: speaker.id,
       personaName: speaker.name,
@@ -122,5 +160,5 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
       thinking: thinking.trim() || null,
     },
   });
-  yield { type: "done", data: { personaId: speaker.id, content } };
+  yield { type: "done", data: { personaId: speaker.id, content, costUsd: bill.costUsd } };
 }

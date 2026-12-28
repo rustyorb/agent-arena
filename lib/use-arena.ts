@@ -21,6 +21,10 @@ export interface ArenaMessage {
   thinking: string | null
   isJudge: boolean
   createdAt: string
+  inputTokens: number | null
+  cachedTokens: number | null
+  outputTokens: number | null
+  costUsd: number | null
 }
 
 export interface CastMember {
@@ -40,6 +44,7 @@ export interface Conversation {
   personas: string // JSON array of persona ids
   judgeId: string | null
   scores: string | null
+  budgetUsd: number
   messages: ArenaMessage[]
 }
 
@@ -74,6 +79,12 @@ const getConductor = (): ConductorSettings =>
 
 const spokenTurns = (messages: ArenaMessage[]) =>
   messages.filter((m) => !m.isJudge && m.personaId !== HUMAN_ID).length
+
+// Turns on models we have no price for are counted, not guessed at
+export const spendOf = (messages: ArenaMessage[]) => ({
+  total: messages.reduce((n, m) => n + (m.costUsd ?? 0), 0),
+  unpriced: messages.filter((m) => m.outputTokens && m.costUsd === null).length,
+})
 
 const parseScores = (c: Conversation): ScoreboardData =>
   c.scores ? JSON.parse(c.scores) : { rounds: 0, lastJudgedCount: 0, totals: {} }
@@ -242,7 +253,7 @@ export function useArena(id: string) {
     abortRef.current?.abort()
   }
 
-  const capReached = turns >= cap
+  const capReached = cap > 0 && turns >= cap
   const autoTurn = useEffectEvent(takeTurn)
   useEffect(() => {
     if (!auto || running || judging || capReached || !conversation) return
@@ -265,6 +276,20 @@ export function useArena(id: string) {
     } catch (error) {
       fail('Your message was not sent', error)
       return false
+    }
+  }
+
+  const setBudget = async (budgetUsd: number) => {
+    try {
+      const res = await fetch(`/api/conversations/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ budgetUsd }),
+      })
+      if (!res.ok) throw new Error('The server did not accept it.')
+      await load()
+    } catch (error) {
+      fail('The budget was not changed', error)
     }
   }
 
@@ -297,6 +322,8 @@ export function useArena(id: string) {
     finalVerdict: () => runJudge(true),
     whisper,
     setWhisper,
+    spend: spendOf(messages),
+    setBudget,
     voiceOn,
     toggleVoice,
   }
