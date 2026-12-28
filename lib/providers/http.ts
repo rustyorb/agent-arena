@@ -109,8 +109,10 @@ async function readError(res: Response): Promise<string> {
   const text = await res.text().catch(() => "");
   try {
     // Google wraps its errors in a list
-    const { error } = [JSON.parse(text)].flat()[0];
-    if (typeof error === "string") return error;
+    const { error, issues } = [JSON.parse(text)].flat()[0];
+    // Venice only says what's wrong in here
+    const reasons = Array.isArray(issues) ? issues.map((i: any) => i.message).filter(Boolean).join(". ") : "";
+    if (typeof error === "string") return [error, reasons].filter(Boolean).join(": ");
     const message = error?.message ?? text.slice(0, 300);
     // OpenAI names the culprit in `param`, not always in the message
     return error?.param && !message.includes(error.param) ? `${message} (${error.param})` : message;
