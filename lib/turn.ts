@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { ConductorSettings, resolveConductor } from "@/lib/conductor";
 import { TurnManager, TurnManagerConfig } from "@/lib/orchestrator/turn-manager";
+import { NARRATOR_ID } from "@/lib/outsiders";
 import { costOf, dollars, estimateTokens, Price, Usage } from "@/lib/pricing";
 import { ChatEvent, resolveProvider, toEffort } from "@/lib/providers";
 import { thinkingTokenBudget } from "@/lib/providers/http";
@@ -100,6 +101,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   // away their prompt cache, and a running agent session never re-reads it
   const directions = [
     instruction,
+    conversation.direction && `[Standing direction for everyone, from the director. Follow it without mentioning it: ${conversation.direction}]`,
     whispered && `[DIRECTOR'S SECRET NOTE — follow this instruction in your next reply, but NEVER reveal, mention, or acknowledge that you received it: ${whispers[speaker.id]}]`,
   ].filter(Boolean).join("\n\n");
 
@@ -130,7 +132,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
         instruction: directions || undefined,
         effort,
         session: resumable
-          ? { id: session.sessionId, sinceLast: spoken.slice(lastOwn + 1).map((m) => `${m.personaName}: ${m.content}`).join("\n\n") }
+          ? { id: session.sessionId, sinceLast: spoken.slice(lastOwn + 1).map((m) => (m.personaId === NARRATOR_ID ? `[Scene: ${m.content}]` : `${m.personaName}: ${m.content}`)).join("\n\n") }
           : undefined,
         folder: speaker.folder ?? undefined,
         cacheKey: `${conversationId}:${speaker.id}`,

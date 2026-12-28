@@ -4,14 +4,15 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { ChevronLeft, MoreVertical, SendHorizontal, Users, Volume2 } from 'lucide-react'
 import { ChatStats } from '@/components/chat-stats'
-import { Faces } from '@/components/chat/face'
+import { Face, Faces } from '@/components/chat/face'
 import { Members } from '@/components/chat/members'
-import { Marker, ThoughtLanes, Thread, ThreadItem } from '@/components/chat/thread'
+import { Marker, MessageTools, ThoughtLanes, Thread, ThreadItem } from '@/components/chat/thread'
 import { Transport } from '@/components/chat/transport'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { HUMAN_ID, NARRATOR_ID } from '@/lib/outsiders'
 import { dollars } from '@/lib/pricing'
 import type { Arena } from '@/lib/use-arena'
 
@@ -31,6 +32,15 @@ export function GroupChat({ arena }: { arena: Arena }) {
   }
   if (!conversation) return null
 
+  const tools: MessageTools = {
+    edit: arena.editMessage,
+    remove: arena.removeMessage,
+    redo: (messageId) => {
+      const later = messages.length - 1 - messages.findIndex((m) => m.id === messageId)
+      if (later && !confirm(`This also removes the ${later === 1 ? 'message' : `${later} messages`} after it. Go ahead?`)) return
+      arena.send({ action: 'redo', messageId })
+    },
+  }
   const avatars = Object.fromEntries([...cast, ...(judge ? [judge] : [])].map((p) => [p.id, p.avatar]))
   const speaker = cast.find((p) => p.id === live?.personaId)
   const items: ThreadItem[] = speaker
@@ -75,7 +85,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
           </DropdownMenu>
         </header>
 
-        <Thread items={items} cast={cast} avatars={avatars} thoughts={thoughts}>
+        <Thread items={items} cast={cast} avatars={avatars} thoughts={thoughts} tools={tools}>
           {items.length === 0 && (
             <div className="my-auto text-center">
               <p className="text-lg font-semibold">{conversation.topic}</p>
@@ -103,28 +113,49 @@ export function GroupChat({ arena }: { arena: Arena }) {
 }
 
 function Composer({ arena }: { arena: Arena }) {
-  const { live } = arena
+  const { live, cast } = arena
   const [text, setText] = useState('')
+  const [as, setAs] = useState(HUMAN_ID)
+  const seat = cast.findIndex((p) => p.id === as)
+  const speaker = cast[seat]
   const canSend = !!text.trim()
 
   const send = async () => {
-    if (canSend && (await arena.say(text))) setText('')
+    if (!canSend) return
+    const sent = text
+    setText('')
+    // Put it back if it didn't arrive, unless something new was typed meanwhile
+    if (!(await arena.say(sent, as))) setText((now) => now || sent)
   }
+
+  const hint =
+    as === NARRATOR_ID ? 'Something happens' : speaker ? `Put words in ${speaker.name}’s mouth` : live ? 'Cut in' : 'Message the group'
 
   return (
     <footer className="shrink-0 border-t bg-[--rail] px-3 py-3 md:px-6">
       <div className="mx-auto flex max-w-5xl flex-wrap items-end justify-end gap-x-3 gap-y-2.5">
         <form
-          className="flex min-w-0 flex-[1_1_300px] items-end rounded-3xl border border-input bg-background pl-4 pr-1 focus-within:border-ring"
+          className="flex min-w-0 flex-[1_1_300px] items-end rounded-3xl border border-input bg-background px-1 focus-within:border-ring"
           onSubmit={(e) => { e.preventDefault(); send() }}
         >
+          <DropdownMenu>
+            <DropdownMenuTrigger aria-label={`Speaking as ${speaker?.name ?? (as === NARRATOR_ID ? 'the narrator' : 'yourself')}. Change`} title="Who says it" className="my-1 rounded-full">
+              <Face avatar={speaker?.avatar ?? (as === NARRATOR_ID ? '🎬' : '🙂')} seat={seat} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top">
+              <DropdownMenuItem onClick={() => setAs(HUMAN_ID)}>As yourself</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setAs(NARRATOR_ID)}>As the narrator</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {cast.map((p) => <DropdownMenuItem key={p.id} onClick={() => setAs(p.id)}>As {p.name}</DropdownMenuItem>)}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <textarea
             rows={1} value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
             }}
-            placeholder={live ? 'Cut in' : 'Message the group'} aria-label="Message the group"
-            className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[15px] leading-normal outline-none [field-sizing:content] placeholder:text-muted-foreground"
+            placeholder={hint} aria-label="Message the group"
+            className="max-h-40 min-w-0 flex-1 resize-none bg-transparent px-2.5 py-2.5 text-[15px] leading-normal outline-none [field-sizing:content] placeholder:text-muted-foreground"
           />
           <button
             type="submit" disabled={!canSend} aria-label="Send"

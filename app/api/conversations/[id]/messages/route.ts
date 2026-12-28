@@ -1,57 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { addMessage } from "@/lib/messages";
+import { HUMAN_ID } from "@/lib/outsiders";
 import { chatChanged } from "@/lib/runner";
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const { id } = await params;
-  const messages = await prisma.message.findMany({
-    where: { conversationId: id },
-    orderBy: { createdAt: "asc" },
-  });
+type Context = { params: Promise<{ id: string }> };
 
-  return NextResponse.json(messages);
+export async function GET(request: NextRequest, { params }: Context) {
+  const { id } = await params;
+  return NextResponse.json(await prisma.message.findMany({ where: { conversationId: id }, orderBy: { createdAt: "asc" } }));
 }
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+// Body: { content, personaId? }. The user speaks as themselves unless it says
+// otherwise: "narrator", or any persona's id.
+export async function POST(request: NextRequest, { params }: Context) {
   const { id } = await params;
-  const body = await request.json();
-  const { content, personaId, personaName, model } = body;
+  const { content, personaId = HUMAN_ID } = await request.json();
+  if (!String(content ?? "").trim()) return NextResponse.json({ error: "A message can't be empty" }, { status: 400 });
 
-  if (!content || !personaId || !personaName || !model) {
-    return NextResponse.json(
-      { error: "Missing required fields: content, personaId, personaName, model" },
-      { status: 400 }
-    );
-  }
+  const conversation = await prisma.conversation.findUnique({ where: { id } });
+  if (!conversation) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
 
-  // Verify conversation exists
-  const conversation = await prisma.conversation.findUnique({
-    where: { id },
-  });
-
-  if (!conversation) {
-    return NextResponse.json(
-      { error: "Conversation not found" },
-      { status: 404 }
-    );
-  }
-
-  const message = await prisma.message.create({
-    data: {
-      conversationId: id,
-      personaId,
-      personaName,
-      model,
-      content,
-    },
-  });
-
+  const message = await addMessage(id, personaId, String(content).trim());
+  if (!message) return NextResponse.json({ error: "There's nobody by that id" }, { status: 400 });
   chatChanged(id);
   return NextResponse.json(message, { status: 201 });
 }
