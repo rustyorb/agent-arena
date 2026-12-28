@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db";
 import { resolveProvider, toEffort, ChatMessage } from "@/lib/providers";
 import type { Usage } from "@/lib/pricing";
+import { isOutsider } from "@/lib/outsiders";
 import { settle, TurnRefused } from "@/lib/turn";
 import { extractJson } from "@/lib/extract-json";
 
@@ -53,7 +54,7 @@ export async function runJudge({ conversationId, apiKeys = {}, apiUrls = {}, fin
     ? JSON.parse(conversation.scores)
     : { rounds: 0, lastJudgedCount: 0, totals: {} };
 
-  const debateMessages = conversation.messages.filter((m) => !m.isJudge && m.personaId !== "human");
+  const debateMessages = conversation.messages.filter((m) => !m.isJudge && !isOutsider(m.personaId));
   const newMessages = debateMessages.slice(scoreboard.lastJudgedCount);
 
   if (!final && newMessages.length === 0) {

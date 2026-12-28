@@ -4,13 +4,15 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { X } from 'lucide-react'
 import { Face, seatClass } from '@/components/chat/face'
+import { MemberForm } from '@/components/chat/member-form'
 import { shortModel, ThoughtLanes } from '@/components/chat/thread'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { Arena } from '@/lib/use-arena'
 import { dollars } from '@/lib/pricing'
 import { isAgent } from '@/lib/providers/directory'
-import { ArenaMessage, HUMAN_ID, spendOf } from '@/lib/use-arena'
+import { isOutsider } from '@/lib/outsiders'
+import { ArenaMessage, spendOf } from '@/lib/use-arena'
 
 const spent = (messages: ArenaMessage[], provider: string) => {
   if (isAgent(provider)) return messages.some((m) => m.outputTokens) ? 'on your plan' : ''
@@ -61,13 +63,14 @@ const MODES: Record<string, string> = {
 }
 
 export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: ThoughtLanes; onClose: () => void }) {
-  const { conversation, cast, judge, messages, scoreboard, whispers, whisper, live } = arena
+  const { conversation, cast, judge, messages, scoreboard, whispers, whisper, live, run, send, change, people } = arena
   const [writingTo, setWritingTo] = useState<string | null>(null)
   const [note, setNote] = useState('')
+  const [changing, setChanging] = useState<string | null>(null)
   if (!conversation) return null
 
   const words = (text: string) => text.split(/\s+/).filter(Boolean).length
-  const spoken = messages.filter((m) => !m.isJudge && m.personaId !== HUMAN_ID)
+  const spoken = messages.filter((m) => !m.isJudge && !isOutsider(m.personaId))
   const total = spoken.reduce((n, m) => n + words(m.content), 0)
   const best = Math.max(1, ...cast.map((p) => scoreboard?.totals[p.id]?.total ?? 0))
 
@@ -95,7 +98,7 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
                     <div className="flex items-baseline justify-between gap-2">
                       <Link href={`/personas/${p.id}`} title={`Edit ${p.name}`} className="who truncate font-semibold hover:underline">{p.name}</Link>
                       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                        {live?.personaId === p.id ? 'typing' : scoreboard ? `${score} points` : total ? `${Math.round((said / total) * 100)}% of the talk` : ''}
+                        {live?.personaId === p.id ? 'typing' : run?.nextSpeakerId === p.id ? 'up next' : scoreboard ? `${score} points` : total ? `${Math.round((said / total) * 100)}% of the talk` : ''}
                       </span>
                     </div>
                     <div className="flex justify-between gap-2 text-xs text-muted-foreground">
@@ -135,22 +138,43 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
                       </div>
                     </form>
                   ) : (
-                    <div className="mt-1.5 flex gap-4 text-xs text-muted-foreground">
-                      <button type="button" className="underline-offset-2 hover:text-foreground hover:underline" onClick={() => { setWritingTo(p.id); setNote('') }}>
-                        Whisper to {p.name}
-                      </button>
+                    <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                      <button type="button" className={link} onClick={() => { setWritingTo(p.id); setNote('') }} aria-label={`Whisper to ${p.name}`}>Whisper</button>
+                      {run?.nextSpeakerId === p.id ? (
+                        <button type="button" className={link} onClick={() => send({ action: 'set', nextSpeakerId: null })}>Not next after all</button>
+                      ) : (
+                        <button type="button" className={link} onClick={() => send({ action: 'set', nextSpeakerId: p.id })} aria-label={`Let ${p.name} speak next`}>Speak next</button>
+                      )}
+                      <button type="button" className={link} aria-expanded={changing === p.id} onClick={() => setChanging(changing === p.id ? null : p.id)} aria-label={`Change ${p.name}`}>Change</button>
+                      {cast.length > 2 && (
+                        <button type="button" className={link} onClick={() => change({ personas: cast.filter((x) => x.id !== p.id).map((x) => x.id) })} aria-label={`Remove ${p.name} from this chat`}>Remove</button>
+                      )}
                       {messages.some((m) => m.personaId === p.id && m.thinking) && (
-                        <button type="button" className="underline-offset-2 hover:text-foreground hover:underline" onClick={() => thoughts.toggle(p.id)}>
+                        <button type="button" className={link} onClick={() => thoughts.toggle(p.id)}>
                           {thoughts.shown(p.id) ? 'Hide thoughts' : 'Show thoughts'}
                         </button>
                       )}
                     </div>
                   )}
+                  {changing === p.id && <MemberForm arena={arena} persona={p} onDone={() => setChanging(null)} />}
                 </div>
               </li>
             )
           })}
         </ul>
+
+        {people.some((p) => !cast.includes(p) && p.id !== judge?.id) && (
+          <label className="block">
+            <span className="sr-only">Bring someone in</span>
+            <select
+              value="" className="h-9 w-full rounded-full border border-input bg-background px-3 text-sm"
+              onChange={(e) => e.target.value && change({ personas: [...cast.map((p) => p.id), e.target.value] })}
+            >
+              <option value="">Bring someone in</option>
+              {people.filter((p) => !cast.includes(p) && p.id !== judge?.id).map((p) => <option key={p.id} value={p.id}>{p.avatar} {p.name}</option>)}
+            </select>
+          </label>
+        )}
 
         {judge && (
           <section className="border-t pt-4">
@@ -176,12 +200,53 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
 
         <Budget arena={arena} />
 
-        <section className="border-t pt-4 text-sm">
-          <h3 className="font-semibold">What they’re talking about</h3>
-          <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{conversation.topic}</p>
-          <p className="mt-3 text-muted-foreground">{MODES[conversation.mode] ?? conversation.mode}</p>
+        <section className="space-y-4 border-t pt-4 text-sm">
+          <Changeable label="What they’re talking about" value={conversation.topic} onSave={(topic) => change({ topic })} required />
+          <label className="block space-y-1.5">
+            <span className="font-semibold">How they take turns</span>
+            <select value={conversation.mode} onChange={(e) => change({ mode: e.target.value })} className="h-9 w-full rounded-md border border-input bg-background px-2">
+              {Object.entries(MODES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+          <Changeable
+            label="Direction for everyone" value={conversation.direction ?? ''} onSave={(direction) => change({ direction })}
+            empty="None. Add one to steer all of them at once, for as long as it stands." placeholder="The power just went out and nobody mentions it"
+          />
+          <Changeable label="Name of this chat" value={conversation.title} onSave={(title) => change({ title })} required />
         </section>
       </div>
     </aside>
+  )
+}
+
+const link = 'underline-offset-2 hover:text-foreground hover:underline'
+
+// Text that turns into a field when you want to change it
+function Changeable({ label, value, onSave, empty, placeholder, required }: {
+  label: string; value: string; onSave: (value: string) => Promise<boolean>; empty?: string; placeholder?: string; required?: boolean
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  if (draft === null) {
+    return (
+      <div>
+        <div className="flex items-baseline justify-between gap-3">
+          <h3 className="font-semibold">{label}</h3>
+          <button type="button" className={`text-xs text-muted-foreground ${link}`} onClick={() => setDraft(value)} aria-label={`Change: ${label}`}>
+            {value ? 'Change' : 'Add'}
+          </button>
+        </div>
+        <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{value || empty}</p>
+      </div>
+    )
+  }
+  return (
+    <form className="space-y-2" onSubmit={async (e) => { e.preventDefault(); if (await onSave(draft.trim())) setDraft(null) }}>
+      <h3 className="font-semibold">{label}</h3>
+      <Textarea autoFocus rows={3} value={draft} placeholder={placeholder} aria-label={label} onChange={(e) => setDraft(e.target.value)} />
+      <div className="flex gap-2">
+        <Button size="sm" type="submit" disabled={required && !draft.trim()}>Save</Button>
+        <Button size="sm" type="button" variant="ghost" onClick={() => setDraft(null)}>Cancel</Button>
+      </div>
+    </form>
   )
 }

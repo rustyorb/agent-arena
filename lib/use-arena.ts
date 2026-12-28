@@ -4,6 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react
 import { useToast } from '@/hooks/use-toast'
 import type { ConductorSettings } from '@/lib/conductor'
 import type { LiveTurn, RunCommand, RunEvent, RunState } from '@/lib/run-state'
+import { HUMAN_ID, isOutsider } from '@/lib/outsiders'
 import { initVoices, speak, stopSpeaking } from '@/lib/voice'
 
 export interface ScoreboardData {
@@ -35,6 +36,11 @@ export interface CastMember {
   provider: string
   model: string
   effort: string
+  systemPrompt: string
+  position: string | null
+  temperature: number
+  maxTokens: number
+  folder: string | null
 }
 
 export interface Conversation {
@@ -46,10 +52,9 @@ export interface Conversation {
   judgeId: string | null
   scores: string | null
   budgetUsd: number
+  direction: string | null
   messages: ArenaMessage[]
 }
-
-export const HUMAN_ID = 'human'
 
 // Fired whenever a conversation changes, so the sidebar can catch up
 export const CHANGED_EVENT = 'arena:changed'
@@ -71,7 +76,7 @@ const requestSettings = () => ({
 })
 
 const spokenTurns = (messages: ArenaMessage[]) =>
-  messages.filter((m) => !m.isJudge && m.personaId !== HUMAN_ID).length
+  messages.filter((m) => !m.isJudge && !isOutsider(m.personaId)).length
 
 // Turns on models we have no price for are counted, not guessed at
 export const spendOf = (messages: ArenaMessage[]) => ({
@@ -169,7 +174,7 @@ export function useArena(id: string) {
   const messages = useMemo(() => conversation?.messages ?? [], [conversation])
 
   const send = async (command: RunCommand) => {
-    const talks = command.action === 'start' || command.action === 'turn' || command.action === 'verdict'
+    const talks = command.action === 'start' || command.action === 'turn' || command.action === 'verdict' || command.action === 'redo'
     if (command.action === 'pause' || command.action === 'stop') stopSpeaking()
     try {
       setRun(await postJson(`/api/conversations/${id}/run`, { ...command, ...(talks && requestSettings()) }))
@@ -178,29 +183,35 @@ export function useArena(id: string) {
     }
   }
 
-  const say = async (text: string) => {
-    if (!text.trim()) return false
+  // Says whether it worked, so forms know when to let go of what was typed
+  const attempt = async (what: string, request: () => Promise<unknown>) => {
     try {
-      await postJson(`/api/conversations/${id}/messages`, {
-        content: text.trim(),
-        personaId: HUMAN_ID,
-        personaName: 'Human',
-        model: 'human',
-      })
+      await request()
       return true
     } catch (error) {
-      fail('Your message was not sent', error)
+      fail(what, error)
       return false
     }
   }
 
-  const change = async (what: Partial<Pick<Conversation, 'title' | 'topic' | 'mode' | 'budgetUsd'>>) => {
-    try {
-      await postJson(`/api/conversations/${id}`, what, 'PATCH')
-    } catch (error) {
-      fail('That was not changed', error)
-    }
-  }
+  // As the user, the narrator, or any member
+  const say = async (text: string, as = HUMAN_ID) =>
+    text.trim() !== '' &&
+    attempt('Your message was not sent', () => postJson(`/api/conversations/${id}/messages`, { content: text.trim(), personaId: as }))
+
+  const editMessage = (messageId: string, content: string) =>
+    attempt('The message was not changed', () => postJson(`/api/conversations/${id}/messages/${messageId}`, { content }, 'PATCH'))
+
+  const removeMessage = (messageId: string) =>
+    attempt('The message was not removed', () => postJson(`/api/conversations/${id}/messages/${messageId}`, {}, 'DELETE'))
+
+  const change = (
+    what: Partial<Pick<Conversation, 'title' | 'topic' | 'mode' | 'budgetUsd' | 'direction' | 'judgeId'>> & { personas?: string[] }
+  ) => attempt('That was not changed', () => postJson(`/api/conversations/${id}`, what, 'PATCH'))
+
+  // Changes the persona itself, so it shows in every chat they're in
+  const changePersona = (persona: CastMember, what: Partial<CastMember>) =>
+    attempt(`${persona.name} was not changed`, () => postJson(`/api/personas/${persona.id}`, { ...persona, ...what }, 'PUT'))
 
   const toggleVoice = () => {
     const next = !voiceOn
@@ -225,8 +236,12 @@ export function useArena(id: string) {
     turns: spokenTurns(messages),
     scoreboard: conversation?.judgeId ? parseScores(conversation) : null,
     send,
+    people,
     say,
+    editMessage,
+    removeMessage,
     change,
+    changePersona,
     whispers: run?.whispers ?? {},
     whisper: (personaId: string, note: string | null) => {
       const { [personaId]: _, ...rest } = run?.whispers ?? {}

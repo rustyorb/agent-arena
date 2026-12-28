@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/db'
 import { toEffort } from '@/lib/providers/types'
+import { personaChanged } from '@/lib/runner'
 
 // GET /api/personas/:id - Get a single persona
 export async function GET(
@@ -53,6 +54,8 @@ export async function PUT(
         folder: body.folder || null,
       },
     })
+
+    personaChanged()
 
     // Agents don't re-read their instructions mid-session
     await prisma.agentSession.deleteMany({ where: { personaId: id } })

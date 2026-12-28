@@ -66,6 +66,7 @@ A chat runs on the server with one loop per chat. Pages only watch and send comm
 - Drivers live on `globalThis`, because Next bundles each route on its own
 - Passing errors (429, 5xx, network) are retried after 5, 20 and 60 seconds. Anything else pauses the chat with the reason in `Run.note`
 - After changing a chat outside the runner, call `chatChanged(id)` so open pages reload it
+- **Everything can change while they talk.** A turn reads the chat and its personas fresh, so edits count from the next one. `lib/messages.ts` changes what was said (add, edit, delete, rewind) and resets agent sessions, which remember the old version. Cast and topic changes are announced by the narrator, so the others notice
 - `/api/chat` still takes a single turn, for scripts. It refuses while the runner is busy
 - `proxy.ts` refuses API writes coming from other websites, since the API has no login and can spend money
 
@@ -76,6 +77,8 @@ A chat runs on the server with one loop per chat. Pages only watch and send comm
 - **`lib/orchestrator/turn-manager.ts`**: decides who speaks next per mode (free/debate/interview/round-robin) and builds the prompt
 - **How much history they see:** all of it, unless it outgrows the model. `contextWindow()` in `knobs.ts` has the sizes; local and custom servers use the Prompt Lab's `localContext`. The oldest messages are then dropped a quarter-window at a time (one per turn would break caching), and the speaker is reminded of their opening
 - **Money:** providers yield a `usage` event, `lib/pricing.ts` turns it into dollars, and it's stored on the message. An unknown price is `null`, never 0. `Conversation.budgetUsd` (default 5, 0 = none) is checked before each turn, so it can overshoot by one reply at most. Prices were copied from vendor pages; update them there
+- **Outsiders** (`lib/outsiders.ts`) are voices that aren't members: `human` and `narrator`. The narrator shows up in prompts as `[Scene: ...]`
+- `Conversation.direction` is a standing note to everyone. It rides with the turn instruction, like whispers
 - `Message.thinking` is stored but never put in anybody's prompt, not even the thinker's
 
 ### State Management

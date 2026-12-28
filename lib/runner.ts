@@ -4,6 +4,8 @@ import { resolveConductor } from "@/lib/conductor";
 import { prisma } from "@/lib/db";
 import type { Run } from "@/lib/generated/prisma/client";
 import { runJudge } from "@/lib/judge";
+import { rewind } from "@/lib/messages";
+import { OUTSIDERS } from "@/lib/outsiders";
 import { DIRECTORY } from "@/lib/providers/directory";
 import type { LiveTurn, RunCommand, RunEvent, RunState, RunStatus } from "@/lib/run-state";
 import { runTurn, TurnRefused } from "@/lib/turn";
@@ -15,6 +17,7 @@ interface Driver {
   keys?: Keys; // in memory only, never written down
   live: LiveTurn | null;
   judging: boolean;
+  loop?: Promise<void>; // settles when the current drive is over
   abort?: AbortController;
   wake?: () => void; // cuts the pause between turns short
   listeners: Set<(event: RunEvent) => void>;
@@ -69,6 +72,9 @@ export function subscribe(id: string, listen: (event: RunEvent) => void) {
 // For changes made elsewhere: an edited message, a new member
 export const chatChanged = (id: string) => emit(id, { type: "changed" });
 
+// A persona can be in any number of chats
+export const personaChanged = () => drivers.forEach((_, id) => chatChanged(id));
+
 export async function command(
   id: string,
   cmd: RunCommand,
@@ -111,6 +117,23 @@ export async function command(
       d.abort?.abort();
       d.wake?.();
       break;
+    case "redo": {
+      const goingOn = run.status === "running";
+      await update(id, { status: "idle" });
+      d.abort?.abort();
+      d.wake?.();
+      await d.loop;
+      const from = await rewind(id, cmd.messageId);
+      if (!from) throw new TurnRefused("That message is gone already", 404);
+      emit(id, { type: "changed" });
+      await update(id, {
+        ...settings,
+        status: "running", note: null, nextSpeakerId: from.personaId,
+        ...(goingOn ? {} : { turnsLeft: 1, turnsPerRun: null, startAt: null, daily: false }),
+      });
+      drive(id);
+      break;
+    }
     case "set":
       await update(id, {
         ...(cmd.delay !== undefined && { delay: clampDelay(cmd.delay) }),
@@ -145,10 +168,14 @@ const sleep = (d: Driver, seconds: number) =>
 const passing = (message: string) => /\b(429|5\d\d)\b|overloaded|rate.?limit|fetch failed|timed? ?out|ECONN|terminated/i.test(message);
 const RETRY_AFTER = [5, 20, 60];
 
-async function drive(id: string) {
+function drive(id: string) {
   const d = driver(id);
   if (d.busy) return;
   d.busy = true;
+  d.loop = keepTalking(id, d);
+}
+
+async function keepTalking(id: string, d: Driver) {
   const beat = setInterval(() => {
     prisma.run.update({ where: { conversationId: id }, data: { heartbeat: new Date() } }).catch(() => {});
   }, 10_000);
@@ -269,7 +296,7 @@ async function turn(id: string, run: Run) {
 async function judge(id: string, final: boolean) {
   const chat = await prisma.conversation.findUnique({
     where: { id },
-    include: { messages: { where: { isJudge: false, personaId: { not: "human" } }, select: { id: true } } },
+    include: { messages: { where: { isJudge: false, personaId: { notIn: OUTSIDERS } }, select: { id: true } } },
   });
   if (!chat?.judgeId) return;
   const judged = chat.scores ? JSON.parse(chat.scores).lastJudgedCount : 0;

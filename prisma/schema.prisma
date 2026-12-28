@@ -32,6 +32,7 @@ model Conversation {
   judgeId   String?   // persona ID acting as AI judge (not a combatant)
   scores    String?   // JSON scoreboard accumulated by judge rounds
   status    String    @default("created") // created, running, paused, stopped
+  direction String?   // standing note to everyone, in force until it is cleared
   budgetUsd Float     @default(5) // no new turns once this much is spent; 0 = no limit
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt

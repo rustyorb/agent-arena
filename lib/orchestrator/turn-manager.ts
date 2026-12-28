@@ -1,3 +1,4 @@
+import { NARRATOR_ID } from '../outsiders'
 import { estimateTokens } from '../pricing'
 import { ChatMessage } from '../providers/types'
 import { ConductorSettings, DEFAULT_CONDUCTOR, MODE_SEASONING } from '../conductor'
@@ -94,9 +95,13 @@ export class TurnManager {
     const blocks: Array<{ own: boolean; content: string }> = []
     for (const msg of recentHistory) {
       const own = msg.personaId === persona.id
-      const text = own ? msg.content : `${msg.personaName}: ${msg.content}`
+      const text =
+        own ? msg.content
+        : msg.personaId === NARRATOR_ID ? `[Scene: ${msg.content}]`
+        : `${msg.personaName}: ${msg.content}`
       const last = blocks[blocks.length - 1]
-      if (last && !last.own && !own) {
+      // Same side twice in a row happens on both: someone can be told to go again
+      if (last && last.own === own) {
         last.content += `\n\n${text}`
       } else {
         blocks.push({ own, content: text })

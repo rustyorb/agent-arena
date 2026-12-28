@@ -1,11 +1,14 @@
 'use client'
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown } from 'lucide-react'
+import { ArrowDown, MoreHorizontal } from 'lucide-react'
 import { Face, seatClass } from '@/components/chat/face'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { looksLikeAsciiArt } from '@/lib/ascii-art'
 import { dollars } from '@/lib/pricing'
-import { ArenaMessage, CastMember, HUMAN_ID } from '@/lib/use-arena'
+import { HUMAN_ID, NARRATOR_ID } from '@/lib/outsiders'
+import type { ArenaMessage, CastMember } from '@/lib/use-arena'
 import { cn } from '@/lib/utils'
 
 export interface ThreadItem extends Pick<ArenaMessage, 'id' | 'personaId' | 'personaName' | 'model' | 'content' | 'thinking' | 'isJudge' | 'createdAt'> {
@@ -85,16 +88,65 @@ export interface ThoughtLanes {
   toggle(personaId: string): void
 }
 
-export function Thread({ items, cast, avatars, thoughts, children }: {
+// What can be done to a message. A replay has none of it.
+export interface MessageTools {
+  edit(id: string, content: string): Promise<boolean>
+  remove(id: string): void
+  redo(id: string): void
+}
+
+function Menu({ item, tools, onEdit }: { item: ThreadItem; tools: MessageTools; onEdit: () => void }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`Change what ${item.personaId === HUMAN_ID ? 'you' : item.personaName} said`}
+        className="grid h-7 w-7 shrink-0 place-items-center self-center rounded-full text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/message:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-60"
+      >
+        <MoreHorizontal className="h-4 w-4" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuItem onClick={onEdit}>Edit</DropdownMenuItem>
+        {item.personaId !== HUMAN_ID && item.personaId !== NARRATOR_ID && (
+          <DropdownMenuItem onClick={() => tools.redo(item.id)}>Take it back and say it again</DropdownMenuItem>
+        )}
+        <DropdownMenuItem onClick={() => tools.remove(item.id)}>Delete</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+function Editor({ item, tools, onDone }: { item: ThreadItem; tools: MessageTools; onDone: () => void }) {
+  const [text, setText] = useState(item.content)
+  const save = async () => {
+    if (text.trim() === item.content || (await tools.edit(item.id, text))) onDone()
+  }
+  return (
+    <form className="w-[min(60ch,100%)] space-y-2 py-1" onSubmit={(e) => { e.preventDefault(); save() }}>
+      <textarea
+        autoFocus value={text} onChange={(e) => setText(e.target.value)} aria-label="Edit the message"
+        onKeyDown={(e) => { if (e.key === 'Escape') onDone(); if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save() } }}
+        className="max-h-[50vh] min-h-24 w-full resize-y rounded-lg bg-black/20 p-2 outline-none [field-sizing:content]"
+      />
+      <div className="flex gap-2">
+        <Button size="sm" type="submit" variant="secondary" disabled={!text.trim()}>Save</Button>
+        <Button size="sm" type="button" variant="ghost" onClick={onDone}>Cancel</Button>
+      </div>
+    </form>
+  )
+}
+
+export function Thread({ items, cast, avatars, thoughts, tools, children }: {
   items: ThreadItem[]
   cast: CastMember[]
   avatars: Record<string, string | null>
   thoughts: ThoughtLanes
+  tools?: MessageTools
   children?: ReactNode // shown after the last message
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
   const [away, setAway] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
 
   // Follow new text only while the reader is already at the bottom
   const last = items.at(-1)
@@ -139,13 +191,29 @@ export function Thread({ items, cast, avatars, thoughts, children }: {
               )
             }
 
+            const editor = tools && editing === item.id && <Editor item={item} tools={tools} onDone={() => setEditing(null)} />
+            const menu = tools && !item.typing && !editor && <Menu item={item} tools={tools} onEdit={() => setEditing(item.id)} />
+
+            if (item.personaId === NARRATOR_ID) {
+              return (
+                <Fragment key={item.id}>
+                  {day}
+                  <div className="group/message mx-auto my-3 flex max-w-xl justify-center gap-1 text-center text-sm text-muted-foreground">
+                    {editor || <p className="whitespace-pre-wrap">{withNames(item.content, cast, NARRATOR_ID)}</p>}
+                    {menu}
+                  </div>
+                </Fragment>
+              )
+            }
+
             if (item.personaId === HUMAN_ID) {
               return (
                 <Fragment key={item.id}>
                   {day}
-                  <div className={cn('flex justify-end', starts ? 'mt-3' : 'mt-1')}>
+                  <div className={cn('group/message flex justify-end gap-1', starts ? 'mt-3' : 'mt-1')}>
+                    {menu}
                     <div className={cn('max-w-[82%] rounded-2xl bg-primary px-3.5 py-2 text-[15px] leading-relaxed text-primary-foreground md:max-w-[70%]', ends && 'rounded-br-md')}>
-                      <Body item={item}>{withNames(item.content, [], HUMAN_ID)}</Body>
+                      {editor || <Body item={item}>{withNames(item.content, [], HUMAN_ID)}</Body>}
                       <time className="mt-0.5 block text-right text-[11px] opacity-80">{time(item.createdAt)}</time>
                     </div>
                   </div>
@@ -158,7 +226,7 @@ export function Thread({ items, cast, avatars, thoughts, children }: {
             return (
               <Fragment key={item.id}>
                 {day}
-                <div className={cn(seatClass(seat), 'flex items-end gap-2', starts ? 'mt-3' : 'mt-1')}>
+                <div className={cn(seatClass(seat), 'group/message flex items-end gap-2', starts ? 'mt-3' : 'mt-1')}>
                   {ends ? <Face avatar={avatars[item.personaId]} seat={seat} /> : <span className="w-9 shrink-0" />}
                   <div className={cn('turn min-w-0 max-w-[82%] md:max-w-[74%]', lane && 'has-lane')}>
                   <div className={cn('bubble rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed', ends && 'rounded-bl-md')}>
@@ -168,7 +236,7 @@ export function Thread({ items, cast, avatars, thoughts, children }: {
                         <span className="truncate text-xs text-muted-foreground">{shortModel(item.model)}</span>
                       </div>
                     )}
-                    <Body item={item}>{withNames(item.content, cast, item.personaId)}</Body>
+                    {editor || <Body item={item}>{withNames(item.content, cast, item.personaId)}</Body>}
                     {(!item.typing || item.thinking) && (
                       <div className="mt-0.5 flex items-baseline justify-between gap-4 text-[11px] text-muted-foreground">
                         {item.thinking ? (
@@ -186,6 +254,7 @@ export function Thread({ items, cast, avatars, thoughts, children }: {
                   </div>
                   {lane && <Thought item={item} />}
                   </div>
+                  {menu}
                 </div>
               </Fragment>
             )

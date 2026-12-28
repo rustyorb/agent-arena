@@ -7,7 +7,8 @@ import { Moon, Settings, SquarePen, Sun, Trash2, Users } from 'lucide-react'
 import { Faces } from '@/components/chat/face'
 import { useToast } from '@/hooks/use-toast'
 import { useTheme } from '@/lib/theme-context'
-import { CHANGED_EVENT, HUMAN_ID } from '@/lib/use-arena'
+import { HUMAN_ID, NARRATOR_ID } from '@/lib/outsiders'
+import { CHANGED_EVENT } from '@/lib/use-arena'
 import { cn } from '@/lib/utils'
 
 interface ListedChat {
@@ -115,7 +116,7 @@ export function Sidebar({ className }: { className?: string }) {
                     </time>
                   </span>
                   <span className="block truncate text-sm text-muted-foreground">
-                    {c.run?.status === 'scheduled' && c.run.startAt ? `Starts ${new Date(c.run.startAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : last ? `${last.personaId === HUMAN_ID ? 'You' : last.personaName}: ${last.content.replace(/\*\*/g, '')}` : c.topic}
+                    {c.run?.status === 'scheduled' && c.run.startAt ? `Starts ${new Date(c.run.startAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : last ? `${last.personaId === NARRATOR_ID ? '' : last.personaId === HUMAN_ID ? 'You: ' : `${last.personaName}: `}${last.content.replace(/\*\*/g, '')}` : c.topic}
                   </span>
                 </span>
               </Link>

@@ -32,4 +32,5 @@ export type RunEvent =
 export type RunCommand =
   | { action: "start"; delay?: number; turns?: number | null; startAt?: string | null; daily?: boolean }
   | { action: "turn" | "pause" | "stop" | "verdict" }
+  | { action: "redo"; messageId: string } // take it back from here and have them say it again
   | { action: "set"; delay?: number; whispers?: Record<string, string>; nextSpeakerId?: string | null };
