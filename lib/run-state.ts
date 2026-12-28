@@ -12,6 +12,12 @@ export interface LiveTurn {
   startedAt: string;
 }
 
+// A note everybody gets once. Each is taken off the list when their turn is saved.
+export interface Broadcast {
+  note: string;
+  waiting: string[]; // persona ids still to hear it
+}
+
 export interface RunState {
   status: RunStatus;
   note: string | null;
@@ -20,6 +26,7 @@ export interface RunState {
   startAt: string | null;
   daily: boolean;
   whispers: Record<string, string>;
+  broadcast: Broadcast | null;
   nextSpeakerId: string | null;
   live: LiveTurn | null;
   judging: boolean;
@@ -30,6 +37,14 @@ export type Progress =
   | { type: "thinking" | "content"; data: string }
   | { type: "aside" } // what they said so far was only on the way to a lookup
   | { type: "lookup"; data: Lookup };
+
+// A chat with something for the kill switch to stop
+export interface Going {
+  id: string;
+  title: string;
+  what: "talking" | "retrying" | "judging" | "waiting" | "scheduled";
+  startAt: string | null;
+}
 
 export type RunEvent =
   | { type: "state"; data: RunState }
@@ -46,7 +61,8 @@ export type RunCommand =
   | { action: "redo"; messageId: string } // take it back from here and have them say it again
   // What to read this chat with, as "provider/model". null = not any more. Without any, it catches up.
   | { action: "measure"; labelModel?: string | null; embedModel?: string | null; proposition?: string | null }
-  | { action: "set"; delay?: number; whispers?: Record<string, string>; nextSpeakerId?: string | null };
+  // A broadcast goes to everyone in the chat right now; null takes it back
+  | { action: "set"; delay?: number; whispers?: Record<string, string>; broadcast?: string | null; nextSpeakerId?: string | null };
 
 // Both the server and the page keep the live turn this way
 export function advance<T extends Pick<LiveTurn, "content" | "thinking" | "lookups">>(turn: T, event: Progress): T {

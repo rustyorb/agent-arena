@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { exportRows } from "@/lib/export";
 import type { Lookup, Source } from "@/lib/providers/types";
 import { readList, siteOf } from "@/lib/sources";
 
@@ -16,6 +17,17 @@ export async function GET(
   const { id } = await params;
   const { searchParams } = new URL(request.url);
   const format = searchParams.get("format") || "json";
+
+  // One row per message, streamed
+  if (format === "jsonl" || format === "csv") {
+    if (!(await prisma.conversation.count({ where: { id } }))) return NextResponse.json({ error: "Not found" }, { status: 404 });
+    return new NextResponse(exportRows(id, format), {
+      headers: {
+        "Content-Type": format === "csv" ? "text/csv; charset=utf-8" : "application/x-ndjson; charset=utf-8",
+        "Content-Disposition": `attachment; filename="conversation-${id}.${format}"`,
+      },
+    });
+  }
 
   const conversation = await prisma.conversation.findUnique({
     where: { id },

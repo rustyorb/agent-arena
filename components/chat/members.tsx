@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { X } from 'lucide-react'
+import { BroadcastNote } from '@/components/chat/broadcast'
 import { Face, seatClass } from '@/components/chat/face'
 import { MemberForm } from '@/components/chat/member-form'
 import { shortModel, ThoughtLanes } from '@/components/chat/thread'
@@ -12,17 +13,19 @@ import type { Arena } from '@/lib/use-arena'
 import { dollars } from '@/lib/pricing'
 import { isAgent } from '@/lib/providers/directory'
 import { isOutsider } from '@/lib/outsiders'
-import { ArenaMessage, spendOf } from '@/lib/use-arena'
+import { ArenaMessage, paidHere, spendOf } from '@/lib/use-arena'
 import { leader, MARKS } from '@/lib/verdict'
 
-const spent = (messages: ArenaMessage[], provider: string) => {
+const spent = (all: ArenaMessage[], provider: string) => {
+  const messages = paidHere(all)
   if (isAgent(provider)) return messages.some((m) => m.outputTokens) ? 'on your plan' : ''
   const { total, unpriced } = spendOf(messages)
   return total ? dollars(total) : unpriced ? 'price unknown' : messages.some((m) => m.outputTokens) ? 'free' : ''
 }
 
 function Budget({ arena }: { arena: Arena }) {
-  const { conversation, messages, spend, change } = arena
+  const { conversation, spend, change } = arena
+  const messages = paidHere(arena.messages)
   const limit = conversation!.budgetUsd
   const [draft, setDraft] = useState<string | null>(null)
   const read = messages.reduce((n, m) => n + (m.inputTokens ?? 0), 0)
@@ -214,9 +217,10 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
               {Object.entries(MODES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
+          <BroadcastNote arena={arena} />
           <Changeable
-            label="Direction for everyone" value={conversation.direction ?? ''} onSave={(direction) => change({ direction })}
-            empty="None. Add one to steer all of them at once, for as long as it stands." placeholder="The power just went out and nobody mentions it"
+            label="Tell everyone, always" value={conversation.direction ?? ''} onSave={(direction) => change({ direction })}
+            empty="None. Add one to steer all of them on every turn, until you clear it." placeholder="The power just went out and nobody mentions it"
           />
           <Changeable label="Name of this chat" value={conversation.title} onSave={(title) => change({ title })} required />
         </section>

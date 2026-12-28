@@ -18,6 +18,7 @@ export interface ArenaMessage {
   thinking: string | null
   isJudge: boolean
   verdict: string | null // JSON Verdict
+  originId: string | null // set on what a branch took along
   createdAt: string
   inputTokens: number | null
   cachedTokens: number | null
@@ -78,12 +79,16 @@ const spokenTurns = (messages: ArenaMessage[]) =>
   messages.filter((m) => !m.isJudge && !isOutsider(m.personaId)).length
 
 // Turns on models we have no price for are counted, not guessed at
-export const spendOf = (messages: ArenaMessage[]) => ({
+export const priceOf = (messages: ArenaMessage[]) => ({
   total: messages.reduce((n, m) => n + (m.costUsd ?? 0), 0),
   unpriced: messages.filter((m) => m.outputTokens && m.costUsd === null).length,
 })
 
-const postJson = async (url: string, body: unknown, method = 'POST') => {
+// What this chat spent. What a branch took along was paid for elsewhere
+export const paidHere = (messages: ArenaMessage[]) => messages.filter((m) => !m.originId)
+export const spendOf = (messages: ArenaMessage[]) => priceOf(paidHere(messages))
+
+export const postJson = async (url: string, body: unknown, method = 'POST') => {
   const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'The server did not accept that.')
   return res.json()
@@ -248,7 +253,10 @@ export function useArena(id: string) {
   const send = (command: RunCommand) => {
     const talks = command.action === 'start' || command.action === 'turn' || command.action === 'verdict' || command.action === 'redo' || command.action === 'measure'
     if (command.action === 'pause' || command.action === 'stop') stopSpeaking()
-    return attempt('That did not work', () => postJson(`/api/conversations/${id}/run`, { ...command, ...(talks && requestSettings()) }))
+    return attempt('That did not work', async () => {
+      await postJson(`/api/conversations/${id}/run`, { ...command, ...(talks && requestSettings()) })
+      window.dispatchEvent(new Event(CHANGED_EVENT))
+    })
   }
 
   // As the user, the narrator, or any member
@@ -261,6 +269,13 @@ export function useArena(id: string) {
 
   const removeMessage = (messageId: string) =>
     attempt('The message was not removed', () => postJson(`/api/conversations/${id}/messages/${messageId}`, {}, 'DELETE'))
+
+  // Answers with the new chat's id, or nothing when it didn't work
+  const branchOff = async (messageId: string) => {
+    let branch: string | undefined
+    await attempt('There is no branch', async () => { branch = (await postJson(`/api/conversations/${id}/branches`, { messageId })).id })
+    return branch
+  }
 
   const change = (
     what: Partial<Pick<Conversation, 'title' | 'topic' | 'mode' | 'budgetUsd' | 'direction' | 'judgeId'>> & { personas?: string[] }
@@ -299,6 +314,7 @@ export function useArena(id: string) {
     say,
     editMessage,
     removeMessage,
+    branchOff,
     change,
     changePersona,
     whispers: run?.whispers ?? {},
@@ -306,6 +322,8 @@ export function useArena(id: string) {
       const { [personaId]: _, ...rest } = run?.whispers ?? {}
       return send({ action: 'set', whispers: note ? { ...rest, [personaId]: note } : rest })
     },
+    broadcast: run?.broadcast ?? null,
+    tellEveryone: (note: string | null) => send({ action: 'set', broadcast: note }),
     spend: { ...spend, total: spend.total + (conversation?.sideCostUsd ?? 0) },
     measured,
     voiceOn,

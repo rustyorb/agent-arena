@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { ChevronLeft } from 'lucide-react'
 import { Sidebar } from '@/components/sidebar'
+import { StopEverything } from '@/components/stop-everything'
 import { cn } from '@/lib/utils'
 
 // Messenger layout. On a phone it's one pane at a time: the list, or what you
@@ -14,7 +15,9 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
   const inChat = /^\/chat\/(?!new$)/.test(path)
 
   return (
-    <div className="flex h-dvh">
+    <div className="flex h-dvh flex-col">
+      <StopEverything />
+      <div className="flex min-h-0 flex-1">
       <Sidebar className={onList ? 'flex' : 'hidden md:flex'} />
       <main className={cn('min-w-0 flex-1 flex-col', onList ? 'hidden md:flex' : 'flex')}>
         {inChat || onList ? (
@@ -30,6 +33,7 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </main>
+      </div>
     </div>
   )
 }

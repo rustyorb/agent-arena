@@ -169,6 +169,7 @@ export async function runJudge({ conversationId, apiKeys = {}, apiUrls = {}, fin
           model: `${judge.provider}/${judge.model}`,
           content: verdictText(verdict),
           verdict: JSON.stringify(verdict),
+          scores: JSON.stringify(board), // for a branch from here
           isJudge: true,
           ...bill(),
         },
