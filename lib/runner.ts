@@ -387,11 +387,13 @@ async function judge(id: string, final: boolean, signal: AbortSignal) {
   if (!final && chat.messages.length - judged < JSON.parse(chat.personas).length) return;
 
   const d = driver(id);
-  const apiUrls = JSON.parse((await row(id)).apiUrls);
+  const run = await row(id);
+  const apiUrls = JSON.parse(run.apiUrls);
+  const { localThinking } = resolveConductor(JSON.parse(run.conductor));
   d.judging = true;
   emit(id, { type: "state", data: await stateOf(id) });
   try {
-    await runJudge({ conversationId: id, apiKeys: keysFor(d.access, apiUrls), apiUrls, final, signal });
+    await runJudge({ conversationId: id, apiKeys: keysFor(d.access, apiUrls), apiUrls, final, localThinking, signal });
     emit(id, { type: "changed" });
   } catch (error) {
     // A judge that can't make sense isn't worth stopping the chat for

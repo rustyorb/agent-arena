@@ -15,11 +15,14 @@ export function thinkingTokenBudget({ maxTokens, effort = "low" }: Pick<ChatConf
 // to, or because it always does) gets the bigger budget. Never more than half
 // the window: on a small local one the thinking would push out the whole chat.
 export function replyBudget(
-  config: Pick<ChatConfig, "maxTokens" | "effort"> & { reasons?: boolean },
+  config: Pick<ChatConfig, "maxTokens" | "effort" | "thinkingLimit"> & { reasons?: boolean },
   window = Infinity
 ): number {
   const thinks = config.reasons || (config.effort ?? "low") !== "low";
-  return Math.min(thinks ? thinkingTokenBudget(config) : config.maxTokens ?? 1024, Math.floor(window / 2));
+  const words = config.maxTokens ?? 1024;
+  // The limit is kept by estimate, so leave some slack
+  const thinking = config.thinkingLimit ? words + config.thinkingLimit * 1.5 : thinkingTokenBudget(config);
+  return Math.floor(Math.min(thinks ? thinking : words, window / 2));
 }
 
 export function splitSystem(messages: ChatMessage[]) {

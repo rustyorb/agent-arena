@@ -3,6 +3,7 @@ import { resolveProvider, toEffort, ChatMessage } from "@/lib/providers";
 import type { Usage } from "@/lib/pricing";
 import { isOutsider } from "@/lib/outsiders";
 import { settle, TurnRefused } from "@/lib/turn";
+import { speak } from "@/lib/speak";
 import { extractJson } from "@/lib/extract-json";
 
 export interface PersonaTotals {
@@ -25,12 +26,13 @@ export interface JudgeRequest {
   apiKeys?: Record<string, string>;
   apiUrls?: Record<string, string>;
   final?: boolean;
+  localThinking?: number; // from the Prompt Lab
   signal?: AbortSignal;
 }
 
 // Has the judge score everything said since the last round, and with `final`
 // also name a winner.
-export async function runJudge({ conversationId, apiKeys = {}, apiUrls = {}, final = false, signal }: JudgeRequest) {
+export async function runJudge({ conversationId, apiKeys = {}, apiUrls = {}, final = false, localThinking, signal }: JudgeRequest) {
   const conversation = await prisma.conversation.findUnique({
     where: { id: conversationId },
     include: { messages: { orderBy: { createdAt: "asc" } } },
@@ -100,7 +102,8 @@ Respond with ONLY a JSON object, no other text:
     throw new TurnRefused(`Unknown provider: ${judge.provider}`, 400);
   }
 
-  const verdict = provider.chat(
+  const verdict = speak(
+    provider,
     {
       model: judge.model,
       messages,
@@ -109,7 +112,8 @@ Respond with ONLY a JSON object, no other text:
       maxTokens: judge.maxTokens,
       signal,
     },
-    apiKeys[judge.provider]
+    apiKeys[judge.provider],
+    localThinking
   );
   let text = "";
   const usage: Usage[] = [];
