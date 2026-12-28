@@ -108,23 +108,27 @@ export interface MessageTools {
   edit(id: string, content: string): Promise<boolean>
   remove(id: string): void
   redo(id: string): void
+  branch(id: string): void
 }
 
-function Menu({ item, tools, onEdit }: { item: ThreadItem; tools: MessageTools; onEdit: () => void }) {
+function Menu({ item, tools, onEdit }: { item: ThreadItem; tools: MessageTools; onEdit?: () => void }) {
+  // A verdict stays as it was given
+  const change = !item.isJudge
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Change what ${item.personaId === HUMAN_ID ? 'you' : item.personaName} said`}
+        aria-label={change ? `Change what ${item.personaId === HUMAN_ID ? 'you' : item.personaName} said` : 'More about this verdict'}
         className="grid h-7 w-7 shrink-0 place-items-center self-center rounded-full text-muted-foreground opacity-0 hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-hover/message:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-60"
       >
         <MoreHorizontal className="h-4 w-4" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        <DropdownMenuItem onClick={onEdit}>Edit</DropdownMenuItem>
-        {item.personaId !== HUMAN_ID && item.personaId !== NARRATOR_ID && (
+        {change && <DropdownMenuItem onClick={onEdit}>Edit</DropdownMenuItem>}
+        {change && item.personaId !== HUMAN_ID && item.personaId !== NARRATOR_ID && (
           <DropdownMenuItem onClick={() => tools.redo(item.id)}>Take it back and say it again</DropdownMenuItem>
         )}
-        <DropdownMenuItem onClick={() => tools.remove(item.id)}>Delete</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => tools.branch(item.id)}>Branch off here</DropdownMenuItem>
+        {change && <DropdownMenuItem onClick={() => tools.remove(item.id)}>Delete</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -150,17 +154,19 @@ function Editor({ item, tools, onDone }: { item: ThreadItem; tools: MessageTools
   )
 }
 
-export function Thread({ items, cast, avatars, thoughts, tools, children }: {
+export function Thread({ items, cast, avatars, thoughts, tools, notes, fromTop, children }: {
   items: ThreadItem[]
   cast: CastMember[]
   avatars: Record<string, string | null>
   thoughts: ThoughtLanes
   tools?: MessageTools
+  notes?: Record<string, ReactNode> // shown right after the message with that id
+  fromTop?: boolean // start at the first message instead of the latest
   children?: ReactNode // shown after the last message
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const thread = useRef<HTMLDivElement>(null)
-  const atBottom = useRef(true)
+  const atBottom = useRef(!fromTop)
   const lastTop = useRef(0)
   const [away, setAway] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
@@ -191,24 +197,25 @@ export function Thread({ items, cast, avatars, thoughts, tools, children }: {
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto [scrollbar-width:thin]" role="log">
-        <div ref={thread} className="thread mx-auto flex min-h-full max-w-5xl flex-col justify-end px-3 py-4 md:px-6">
+        <div ref={thread} className={cn('thread mx-auto flex min-h-full max-w-5xl flex-col px-3 py-4 md:px-6', !fromTop && 'justify-end')}>
           {items.map((item, i) => {
             const prev = items[i - 1]
             const next = items[i + 1]
             const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(item.createdAt).toDateString()
             const starts = newDay || prev.personaId !== item.personaId || prev.isJudge !== item.isJudge
             const ends = !next || next.personaId !== item.personaId || next.isJudge !== item.isJudge
-            const day = newDay && <Marker>{dayName(item.createdAt)}</Marker>
+            const day = <>{prev && notes?.[prev.id]}{newDay && <Marker>{dayName(item.createdAt)}</Marker>}</>
 
             if (item.isJudge) {
               const verdict: Verdict | null = item.verdict && !item.typing ? JSON.parse(item.verdict) : null
               return (
                 <Fragment key={item.id}>
                   {day}
-                  <section className="mx-auto my-4 w-full max-w-xl rounded-2xl border bg-card px-5 py-4 text-sm leading-relaxed">
+                  <section className="group/message mx-auto my-4 w-full max-w-xl rounded-2xl border bg-card px-5 py-4 text-sm leading-relaxed">
                     <h3 className="mb-1 flex items-center gap-2 font-semibold">
                       <span aria-hidden>{avatars[item.personaId] || '⚖️'}</span> {item.personaName}
                       {verdict && <span className="ml-auto font-normal text-muted-foreground">{verdict.final ? 'Final verdict' : `Round ${verdict.round}`}</span>}
+                      {tools && <Menu item={item} tools={tools} />}
                     </h3>
                     {verdict
                       ? <VerdictCard verdict={verdict} cast={cast} />
@@ -294,6 +301,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, children }: {
               </Fragment>
             )
           })}
+          {items.length > 0 && notes?.[items[items.length - 1].id]}
           {children}
         </div>
       </div>

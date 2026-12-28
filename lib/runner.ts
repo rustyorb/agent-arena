@@ -52,6 +52,15 @@ function driver(id: string): Driver {
 
 export const isBusy = (id: string) => drivers.get(id)?.busy ?? false;
 
+export const busyChats = () => [...drivers].filter(([, d]) => d.busy).map(([id, d]) => ({ id, judging: d.judging }));
+
+// Hangs up on whoever is talking or judging, whatever the database says
+export function cutOff(id: string) {
+  const d = driver(id);
+  d.abort?.abort();
+  nudge(d);
+}
+
 // For a turn or verdict taken outside the loop. Undefined when the chat is
 // busy. Always release it, or the chat stays locked.
 export function claim(id: string): AbortController | undefined {
@@ -87,6 +96,7 @@ export async function stateOf(id: string, run?: Run): Promise<RunState> {
     startAt: r.startAt?.toISOString() ?? null,
     daily: r.daily,
     whispers: JSON.parse(r.whispers),
+    broadcast: r.broadcast ? JSON.parse(r.broadcast) : null,
     nextSpeakerId: r.nextSpeakerId,
     live: d.live,
     judging: d.judging,
@@ -177,9 +187,11 @@ export async function command(
       nudge(d);
       break;
     case "stop":
+      // Before and after: a loop about to write its own status sees the first,
+      // and a turn that started just before the write gets the second
+      cutOff(id);
       await update(id, { status: "idle", note: null, startAt: null, daily: false, turnsLeft: null, returnTo: null });
-      d.abort?.abort();
-      nudge(d);
+      cutOff(id);
       break;
     case "redo": {
       const goingOn = run.status === "running";
@@ -198,14 +210,18 @@ export async function command(
       drive(id);
       break;
     }
-    case "set":
+    case "set": {
+      const note = cmd.broadcast?.trim();
+      const chat = note ? await prisma.conversation.findUnique({ where: { id } }) : null;
       await update(id, {
         ...(cmd.delay !== undefined && { delay: clampDelay(cmd.delay) }),
         ...(cmd.whispers && { whispers: JSON.stringify(cmd.whispers) }),
+        ...(cmd.broadcast !== undefined && { broadcast: chat ? JSON.stringify({ note, waiting: JSON.parse(chat.personas) }) : null }),
         ...(cmd.nextSpeakerId !== undefined && { nextSpeakerId: cmd.nextSpeakerId }),
         ...(settings.conductor && { conductor: settings.conductor }),
       });
       break;
+    }
     case "measure": {
       const { labelModel, embedModel, proposition } = cmd;
       await update(id, settings);
@@ -288,7 +304,7 @@ async function keepTalking(id: string, d: Driver) {
         console.error(`Chat ${id}:`, message);
         const seen = d.nudges;
         const now = await prisma.run.findUnique({ where: { conversationId: id } });
-        if (now?.status !== "running") continue; // paused meanwhile
+        if (signal.aborted || now?.status !== "running") continue; // stopped or paused meanwhile
         if (!now.returnTo && passing(message) && failures < RETRY_AFTER.length) {
           const wait = RETRY_AFTER[failures++];
           await update(id, { note: `${message.slice(0, 200)} Trying again in ${wait} seconds.` });
@@ -310,13 +326,14 @@ async function keepTalking(id: string, d: Driver) {
       if (signal.aborted) continue; // stopped while the judge was at it
       const after = await prisma.run.findUnique({ where: { conversationId: id } });
       if (!after) return;
+      const left = after.turnsLeft === null ? null : after.turnsLeft - 1;
+      const cap = resolveConductor(JSON.parse(after.conductor)).messageCap;
+      const capped = cap > 0 && (await turnsTaken(id)) >= cap;
+      if (signal.aborted) continue; // or one of the writes below would undo the Stop
       if (after.returnTo === "scheduled") {
         await update(id, { status: "scheduled", returnTo: null });
         return;
       }
-      const left = after.turnsLeft === null ? null : after.turnsLeft - 1;
-      const cap = resolveConductor(JSON.parse(after.conductor)).messageCap;
-      const capped = cap > 0 && (await turnsTaken(id)) >= cap;
       if (left === 0 || (capped && after.status === "running")) {
         await update(id, {
           turnsLeft: after.daily ? after.turnsPerRun : null, returnTo: null,
@@ -327,7 +344,6 @@ async function keepTalking(id: string, d: Driver) {
         });
         return;
       }
-      if (signal.aborted) continue;
       if (after.returnTo) {
         await update(id, { status: after.returnTo, returnTo: null, turnsLeft: left });
         return;
@@ -355,7 +371,7 @@ function tomorrow(at: Date) {
 }
 
 const turnsTaken = (id: string) =>
-  prisma.message.count({ where: { conversationId: id, isJudge: false, outputTokens: { not: null } } });
+  prisma.message.count({ where: { conversationId: id, isJudge: false, outputTokens: { not: null }, originId: null } });
 
 async function turn(id: string, run: Run, signal: AbortSignal) {
   const d = driver(id);
@@ -368,6 +384,7 @@ async function turn(id: string, run: Run, signal: AbortSignal) {
       apiUrls,
       conductor: JSON.parse(run.conductor),
       whispers: JSON.parse(run.whispers),
+      broadcast: run.broadcast ? JSON.parse(run.broadcast) : null,
       nextSpeakerId: run.nextSpeakerId,
       signal,
     });
@@ -385,11 +402,13 @@ async function turn(id: string, run: Run, signal: AbortSignal) {
         chatChanged(id);
         // Used up now that the turn is safely saved. Anything newer was
         // written while they were talking, and is for next time.
-        const { whispers, nextSpeakerId } = await row(id);
+        const { whispers, broadcast, nextSpeakerId } = await row(id);
         const rest = JSON.parse(whispers);
         if (rest[personaId] === JSON.parse(run.whispers)[personaId]) delete rest[personaId];
+        const waiting = broadcast ? JSON.parse(broadcast).waiting.filter((p: string) => p !== personaId) : [];
         await update(id, {
           whispers: JSON.stringify(rest),
+          ...(broadcast === run.broadcast && { broadcast: waiting.length ? JSON.stringify({ ...JSON.parse(broadcast!), waiting }) : null }),
           ...(nextSpeakerId === personaId && run.nextSpeakerId === personaId && { nextSpeakerId: null }),
         });
       }
@@ -456,15 +475,20 @@ async function pickUp(run: Run) {
   const d = driver(id);
   if (d.busy) return;
   d.access = { ...accessFrom(environmentKeys()), ...d.access };
+  // Only while it's still as it was found: a Stop may come in meanwhile
+  const become = async (status: RunStatus, note: string | null) => {
+    const { count } = await prisma.run.updateMany({ where: { conversationId: id, status: run.status }, data: { status, note } });
+    if (count) emit(id, { type: "state", data: await stateOf(id) });
+    return count > 0;
+  };
   const missing = await missingKeys(run, keysFor(d.access, JSON.parse(run.apiUrls)));
   if (missing.length) {
     if (run.status !== "waiting") {
-      await update(id, { status: "waiting", note: `Needs your ${missing.join(" and ")} key. Open the app in the browser that has it, and it carries on.` });
+      await become("waiting", `Needs your ${missing.join(" and ")} key. Open the app in the browser that has it, and it carries on.`);
     }
     return;
   }
-  await update(id, { status: "running", note: null });
-  drive(id);
+  if (await become("running", null)) drive(id);
 }
 
 // Looks for chats that should be going and aren't: due ones, and ones whose

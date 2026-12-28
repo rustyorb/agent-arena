@@ -11,7 +11,7 @@ import { replyBudget } from "@/lib/providers/http";
 import { isAgent, isLocal } from "@/lib/providers/directory";
 import { contextWindow } from "@/lib/providers/knobs";
 import { stripLeadingLabels } from "@/lib/sanitize";
-import { advance, type Progress } from "@/lib/run-state";
+import { advance, type Broadcast, type Progress } from "@/lib/run-state";
 import { asHeard, Pages } from "@/lib/sources";
 import { speak } from "@/lib/speak";
 
@@ -21,6 +21,7 @@ export interface TurnRequest {
   apiUrls?: Record<string, string>;
   conductor?: Partial<ConductorSettings>;
   whispers?: Record<string, string>; // note by persona id
+  broadcast?: Broadcast | null;
   nextSpeakerId?: string | null; // jumps the queue
   signal?: AbortSignal;
 }
@@ -49,14 +50,15 @@ export function settle(provider: string, model: string, usage: Usage[], price?: 
   };
 }
 
-// Everything a chat has cost: its messages, and what was spent around them
-export const spentOn = (chat: { sideCostUsd: number; messages: Array<{ costUsd: number | null }> }) =>
-  chat.messages.reduce((sum, m) => sum + (m.costUsd ?? 0), chat.sideCostUsd);
+// Everything a chat has cost: its messages, and what was spent around them.
+// What a branch took along was paid for in the chat it came from.
+export const spentOn = (chat: { sideCostUsd: number; messages: Array<{ costUsd: number | null; originId: string | null }> }) =>
+  chat.messages.reduce((sum, m) => sum + (m.originId ? 0 : m.costUsd ?? 0), chat.sideCostUsd);
 
 // Works out who speaks next and has them speak. Yields progress as it happens
 // and saves the message at the end. An aborted turn is not saved.
 export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> {
-  const { conversationId, apiKeys = {}, apiUrls = {}, whispers = {}, signal } = request;
+  const { conversationId, apiKeys = {}, apiUrls = {}, whispers = {}, broadcast, signal } = request;
   const conductor = resolveConductor(request.conductor);
 
   const conversation = await prisma.conversation.findUnique({
@@ -116,6 +118,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   const directions = [
     instruction,
     conversation.direction && `[Standing direction for everyone, from the director. Follow it without mentioning it: ${conversation.direction}]`,
+    broadcast?.waiting.includes(speaker.id) && `[Note to everyone from the director, for your next reply only. Follow it without mentioning it: ${broadcast.note}]`,
     whispered && `[DIRECTOR'S SECRET NOTE — follow this instruction in your next reply, but NEVER reveal, mention, or acknowledge that you received it: ${whispers[speaker.id]}]`,
     means.nudge,
   ].filter(Boolean).join("\n\n");

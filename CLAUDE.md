@@ -81,6 +81,8 @@ A chat runs on the server with one loop per chat. Pages only watch and send comm
 - **Watching:** `GET /api/conversations/[id]/live` streams `RunEvent`s, starting with the full state including the turn in progress. **Steering:** `POST .../run` takes a `RunCommand`. Both shapes are in `lib/run-state.ts`
 - **Pause** lets the speaker finish. **Stop** aborts mid-word, and an unfinished turn isn't saved
 - The `Run` row holds everything needed to go on after a restart, **except API keys, which stay in memory**, each tied to the address it came with: a key is never sent anywhere else. `instrumentation.ts` starts a check every 10 seconds that picks up runs whose heartbeat stopped, and starts scheduled ones. A run missing a key takes it from `<PROVIDER>_API_KEY` or waits; the sidebar offers the browser's keys to waiting runs
+- **Kill switch:** `lib/stop-everything.ts` stops every chat that is going or due, through `/api/runs/stop`. `components/stop-everything.tsx` is the strip on top of every page, there only while it has something to stop. A status written after an `await` in `runner.ts` needs a `signal.aborted` check right before it, or it can undo a Stop
+- **Broadcast:** `Run.broadcast` holds one note and who still has to hear it. It rides with the turn instruction, like whispers. `Conversation.direction` is the one that stays
 - Drivers live on `globalThis`, because Next bundles each route on its own
 - Passing errors (429, 5xx, network) are retried after 5, 20 and 60 seconds. Anything else pauses the chat with the reason in `Run.note`, or for a daily run, waits for tomorrow
 - `Run.returnTo` is set while taking a single turn (One turn, redo) and says which status to go back to
@@ -105,6 +107,8 @@ A chat runs on the server with one loop per chat. Pages only watch and send comm
 - `Conversation.direction` is a standing note to everyone. It rides with the turn instruction, like whispers
 - `Message.thinking` is stored but never put in anybody's prompt, not even the thinker's
 
+- Whispers and directions aren't sent to Claude as mid-conversation `role: "system"` messages. Tried on Haiku 5.5 (2026-12-28): the cache holds the same either way, because the instruction already comes after the cache mark, and the note was followed no better
+
 ### Dynamics (`/chat/[id]/dynamics`)
 
 Measures how a chat develops. Off until a model is picked on that page.
@@ -115,6 +119,18 @@ Measures how a chat develops. Off until a model is picked on that page.
 - **Embeddings** (`lib/embed.ts`), on Ollama or LM Studio only, tell whether a sentence was said before. Each model has its own scale, so `calibrate()` finds the threshold with the pairs in `lib/calibration.ts`. **They can't tell "should" from "should not"**: never show them as agreement or stance
 - **`lib/dynamics.ts`** is the arithmetic, and the place to look up what a number means. The rule for "caved" was tuned on two short made-up chats, so it's a pointer to turns worth reading, not a verdict
 - Every number on the page opens what it's based on (`components/dynamics/details.tsx`). Keep it that way
+
+### Branches (`lib/branches.ts`)
+
+- A branch is a new chat with copies of everything up to one message. `spentOn()` and `paidHere()` leave copies out. A copy keeps its tokens and cost, and `Message.originId` names the message it was first copied from. **Whatever adds up spending or counts turns against a limit has to skip messages with an `originId`** (`paidHere()` in the browser)
+- `Conversation.branchedFromId` and `branchedAtId` are plain ids that may point at something deleted. Chats are relatives when they share messages, which holds without the chat in between
+- Columns added to `Conversation` or `Message` are copied by themselves. Name the ones that shouldn't be in `branchOff()`. What the Dynamics page measured comes along too, so it isn't paid for twice
+- A verdict stores the scoreboard right after it in `Message.scores`, so a branch can start from the right one. Verdicts from before that are added up from what they say
+- `lib/compare.ts` works out what two branches share and how they differ since
+
+### Export (`lib/export.ts`)
+
+JSONL and CSV are written a page of messages at a time, and take their columns from the schema, so a new `Message` column shows up by itself. JSON columns have to be added to the list in `toLine()`. CSV text that starts like a formula gets an apostrophe in front; JSONL is the exact version.
 
 ### State Management
 
@@ -132,7 +148,9 @@ Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena
 | `/api/conversations/[id]/dynamics` | GET | What has been measured so far. The `measure` run command turns it on, changes it, and catches up |
 | `/api/embedders` | POST | The embedding models on Ollama and LM Studio. Body: `{apiUrls?}` |
 | `/api/conversations/[id]/messages` | GET, POST | Fetch messages / inject human messages |
-| `/api/conversations/[id]/export` | GET | Export conversation as Markdown or JSON (?format=markdown\|json) |
+| `/api/conversations/[id]/export` | GET | Export conversation (?format=markdown\|json\|jsonl\|csv) |
+| `/api/conversations/[id]/branches` | GET, POST | A chat's relatives / branch off. Body: `{messageId}` |
+| `/api/runs/stop` | GET, POST | What is going or due in any chat / stop all of it → `{stopped, failed}` |
 | `/api/personas` | GET, POST | List/create personas |
 | `/api/personas/[id]` | GET, PUT, DELETE | Single persona CRUD |
 | `/api/models` | GET | Fetch available models from all providers |
@@ -148,6 +166,7 @@ Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena
 | `/personas` | Persona list and management |
 | `/chat/new` | Create conversation (select personas, topic, mode, optional AI judge) + Instant Matchups (one-click preset arenas from `lib/matchups.ts`) |
 | `/chat/[id]` | The group chat: streaming turns, auto-continue, joining in, members panel with whispers and scores, judge verdicts, read-aloud, statistics, export |
+| `/chat/[id]/compare/[other]` | Two branches side by side from where they part, one at a time on a phone |
 | `/chat/[id]/replay` | The same thread typed out again, with speed control |
 | `/chat/[id]/dynamics` | Who stands where, who gives way, who repeats whom |
 

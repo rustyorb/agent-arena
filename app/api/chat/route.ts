@@ -44,6 +44,7 @@ export async function POST(request: NextRequest) {
   }
 
   const encoder = new TextEncoder();
+  let left = false; // the caller hung up, so there's nobody to answer
   const stream = new ReadableStream({
     async start(controller) {
       const send = (event: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
@@ -51,16 +52,21 @@ export async function POST(request: NextRequest) {
         if (!first.done) send(first.value);
         for await (const event of turn) send(event);
       } catch (error) {
-        if (!abort.signal.aborted) {
+        if (abort.signal.aborted) {
+          if (!left) send({ type: "error", data: "Stopped" });
+        } else {
           console.error("Chat error:", error);
           send({ type: "error", data: (error as Error).message || "Turn failed" });
         }
       } finally {
         letGo();
       }
-      if (!abort.signal.aborted) controller.close();
+      if (!left) controller.close();
     },
-    cancel: () => abort.abort(),
+    cancel: () => {
+      left = true;
+      abort.abort();
+    },
   });
 
   return new Response(stream, {

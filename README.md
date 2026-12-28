@@ -128,6 +128,13 @@ Claude, GPT, Grok and OpenRouter models use their vendor's own search, and Claud
 > [!WARNING]
 > A web page can carry hidden instructions. A persona with both web search *and* your private notes could be talked into leaking them, so give those to two different personas. And anyone who can open the app can pick these servers.
 
+### 🎛️ Director Tools
+
+- **Branch off** at any message: a new chat with everything up to there, its own budget, and a link back. Then **compare** two branches side by side, with turns, cost, who talked how much and the scores since they parted
+- **Tell everyone, once**: a note each of them follows on their next turn, then forgets. The standing version stays until you clear it
+- **Stop everything**: one button on every page while anything is going or scheduled, in any chat
+- **Export** as Markdown, JSON, JSONL or CSV
+
 ### 🗣️ Voice Mode
 
 Toggle the speaker icon and personas **speak their lines aloud** via the Web Speech API — zero dependencies, zero API cost. Each persona's voice is deterministic, derived from a hash $h$ of their ID:
@@ -464,7 +471,9 @@ interface AIProvider {
 | `GET` / `POST` | `/api/conversations` | List / create (accepts `judgeId`) |
 | `GET` / `PATCH` / `DELETE` | `/api/conversations/[id]` | CRUD (delete cascades messages) |
 | `GET` / `POST` | `/api/conversations/[id]/messages` | Fetch / inject human messages |
-| `GET` | `/api/conversations/[id]/export?format=markdown\|json` | Export |
+| `GET` | `/api/conversations/[id]/export?format=markdown\|json\|jsonl\|csv` | Export |
+| `GET` / `POST` | `/api/conversations/[id]/branches` | Related branches / branch off at `{messageId}` |
+| `GET` / `POST` | `/api/runs/stop` | What is going or due / stop all of it |
 
 </details>
 

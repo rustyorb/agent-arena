@@ -2,8 +2,10 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { ChevronLeft, MoreVertical, SendHorizontal, Users, Volume2 } from 'lucide-react'
 import { ChatStats } from '@/components/chat-stats'
+import { branchNotes, useRelatives } from '@/components/chat/branches'
 import { Face, Faces } from '@/components/chat/face'
 import { Members } from '@/components/chat/members'
 import { Marker, MessageTools, startTime, ThoughtLanes, Thread, ThreadItem } from '@/components/chat/thread'
@@ -30,8 +32,11 @@ export function GroupChat({ arena }: { arena: Arena }) {
     shown: (id) => lanes[id] ?? roomy,
     toggle: (id) => setLanes((prev) => ({ ...prev, [id]: !(prev[id] ?? roomy) })),
   }
+  const router = useRouter()
+  const relatives = useRelatives(conversation?.id)
   if (!conversation) return null
 
+  const { notes, loose } = branchNotes(conversation.id, relatives, messages)
   const tools: MessageTools = {
     edit: arena.editMessage,
     remove: arena.removeMessage,
@@ -39,6 +44,10 @@ export function GroupChat({ arena }: { arena: Arena }) {
       const later = messages.length - 1 - messages.findIndex((m) => m.id === messageId)
       if (later && !confirm(`This also removes the ${later === 1 ? 'message' : `${later} messages`} after it. Go ahead?`)) return
       arena.send({ action: 'redo', messageId })
+    },
+    branch: async (messageId) => {
+      const branch = await arena.branchOff(messageId)
+      if (branch) router.push(`/chat/${branch}`)
     },
   }
   const avatars = Object.fromEntries([...cast, ...(judge ? [judge] : [])].map((p) => [p.id, p.avatar]))
@@ -79,20 +88,27 @@ export function GroupChat({ arena }: { arena: Arena }) {
               <DropdownMenuItem onClick={() => setStats(true)}>Statistics</DropdownMenuItem>
               <DropdownMenuItem asChild><Link href={`/chat/${conversation.id}/dynamics`}>Dynamics</Link></DropdownMenuItem>
               {messages.length > 0 && <DropdownMenuItem asChild><Link href={`/chat/${conversation.id}/replay`}>Watch the replay</Link></DropdownMenuItem>}
+              {relatives?.from && <DropdownMenuItem asChild><Link href={`/chat/${relatives.from.id}`}>Open the chat this branched from</Link></DropdownMenuItem>}
+              {relatives?.family[0] && (
+                <DropdownMenuItem asChild><Link href={`/chat/${conversation.id}/compare/${(relatives.from ?? relatives.family[0]).id}`}>Compare branches</Link></DropdownMenuItem>
+              )}
               <DropdownMenuSeparator />
               <DropdownMenuItem asChild><a href={exportUrl('markdown')} download>Export as Markdown</a></DropdownMenuItem>
               <DropdownMenuItem asChild><a href={exportUrl('json')} download>Export as JSON</a></DropdownMenuItem>
+              <DropdownMenuItem asChild><a href={exportUrl('jsonl')} download>Export as JSONL, one message a line</a></DropdownMenuItem>
+              <DropdownMenuItem asChild><a href={exportUrl('csv')} download>Export as CSV, for spreadsheets</a></DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </header>
 
-        <Thread items={items} cast={cast} avatars={avatars} thoughts={thoughts} tools={tools}>
+        <Thread items={items} cast={cast} avatars={avatars} thoughts={thoughts} tools={tools} notes={notes}>
           {items.length === 0 && (
             <div className="my-auto text-center">
               <p className="text-lg font-semibold">{conversation.topic}</p>
               <p className="mt-1 text-muted-foreground">Nobody has said anything yet. Take the first turn, or open with a message of your own.</p>
             </div>
           )}
+          {loose}
           {!arena.connected && <Marker>Lost the server. Trying to reconnect.</Marker>}
           {run?.note && <Marker>{run.note}</Marker>}
           {run?.status === 'scheduled' && run.startAt && <Marker>They start {startTime(run.startAt, 'long')}{run.daily ? ', and every day at that time' : ''}.</Marker>}

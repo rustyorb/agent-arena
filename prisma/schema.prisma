@@ -40,6 +40,10 @@ model Conversation {
   labelModel  String? // "provider/model" that labels each turn for the Dynamics page
   embedModel  String? // "provider/model" that compares sentences there
   proposition String? // what people are for or against. "" = nothing, null = not worked out yet
+  // Where a branch came from. Plain ids on purpose: either chat can be deleted
+  // without touching the other.
+  branchedFromId String? // the chat
+  branchedAtId   String? // the last message it shares, by its id in that chat
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   messages  Message[]
@@ -59,6 +63,8 @@ model Message {
   isJudge        Boolean      @default(false) // judge verdict messages
   sources        String?      // JSON Source[], numbered from 1 as [n] in the content
   lookups        String?      // JSON Lookup[]
+  scores         String?      // on a verdict: the JSON scoreboard right after it
+  originId       String?      // on a copy in a branch: the message it was first copied from
   inputTokens    Int?
   cachedTokens   Int?
   outputTokens   Int?
@@ -110,6 +116,7 @@ model Run {
   startAt        DateTime?
   daily          Boolean      @default(false)
   whispers       String       @default("{}") // JSON, note by persona id
+  broadcast      String? // JSON Broadcast: one note for everyone's next turn
   nextSpeakerId  String?
   conductor      String       @default("{}") // JSON, Prompt Lab settings
   apiUrls        String       @default("{}") // JSON
