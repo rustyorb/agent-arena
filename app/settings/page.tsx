@@ -313,7 +313,9 @@ export default function SettingsPage() {
                   ? "Custom OpenAI-compatible"
                   : provider.requiresKey
                     ? "Requires API key"
-                    : "Local provider"}
+                    : provider.optionalKey
+                      ? "Key optional"
+                      : "Local provider"}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
