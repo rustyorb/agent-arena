@@ -2,7 +2,7 @@
 
 ## State (2026-12-28)
 
-Everything on the December plan is built, in a stack of 18 pull requests. None is merged yet. Merge them in order, or merge the last one (#19): it contains all of them.
+Everything on the December plan is built and merged, in this order:
 
 | PR | What |
 |---|---|
@@ -18,6 +18,7 @@ Everything on the December plan is built, in a stack of 18 pull requests. None i
 | #17 | Voices and podcasts |
 | #18 | What local models can do, a different model for everyone in a ready-made group |
 | #19 | Fixes from a review of #14 to #18 |
+| #20 | The README, and GPT models through Venice |
 
 CLAUDE.md says how each part works and what not to break.
 
