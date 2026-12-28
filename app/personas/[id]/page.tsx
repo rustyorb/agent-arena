@@ -15,7 +15,7 @@ import { ModelNotes } from '@/components/model-notes'
 import { VoicePicker } from '@/components/voice-picker'
 import { ConnectedProvider, connectedModels, stored } from '@/lib/connected-models'
 import { canThink, effortNote, findLocal, optionName, withLive } from '@/lib/local-models'
-import { cloudOnly, pickCloud, pickLocal } from '@/lib/pick-models'
+import { cloudOnly, pickCloud, pickCustom, pickLocal } from '@/lib/pick-models'
 import { useLocalServers } from '@/lib/use-local-servers'
 import { readsFolders } from '@/lib/providers/directory'
 import { honorsTemperature } from '@/lib/providers/knobs'
@@ -147,7 +147,7 @@ export default function PersonaEditorPage() {
 
   // Start a new persona on something that's actually connected
   useEffect(() => {
-    const pick = pickCloud(cloudOnly(connected, stored('agent-arena-keys', {}))) ?? (servers && pickLocal(servers))
+    const pick = pickCloud(cloudOnly(connected, stored('agent-arena-keys', {}))) ?? (servers && (pickLocal(servers) ?? pickCustom(connected)[0]))
     if (!isNew || !pick) return
     const all = withLive(connected, servers)
     setForm((prev) => (all.some((p) => p.provider === prev.provider) ? prev : { ...prev, ...pick }))

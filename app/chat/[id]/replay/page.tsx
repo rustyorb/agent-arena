@@ -9,6 +9,7 @@ import { Gone } from '@/components/chat/gone'
 import { Marker, Thread, ThreadItem } from '@/components/chat/thread'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
+import { SILENCE_EVENT } from '@/lib/speech/use-reader'
 import { useArena } from '@/lib/use-arena'
 
 const TICK_MS = 30
@@ -71,6 +72,13 @@ export default function ReplayPage() {
     return () => reader.hold()
   }, [playing, aloud, currentId, take, reader])
   useEffect(() => { reader.setRate(speed) }, [reader, speed])
+  // Stop everything cuts the line off, and it waits for that line to end
+  useEffect(() => {
+    if (!voiceOn) return
+    const pause = () => setPlaying(false)
+    window.addEventListener(SILENCE_EVENT, pause)
+    return () => window.removeEventListener(SILENCE_EVENT, pause)
+  }, [voiceOn])
 
   if (gone) return <Gone />
   if (!conversation) return <div className="flex-1" />

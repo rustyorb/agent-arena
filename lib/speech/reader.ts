@@ -202,7 +202,10 @@ export class Reader {
     if (this.audio) this.audio.playbackRate = rate;
   }
 
+  // With nobody reading there's nothing to hold, and the browser's voices would
+  // stay paused on every page after this one
   hold() {
+    if (!this.now) return;
     this.held = true;
     this.audio?.pause();
     window.speechSynthesis?.pause();

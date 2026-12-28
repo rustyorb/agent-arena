@@ -22,8 +22,9 @@ export function InShort({ reading, show }: { reading: Dynamics; show: (what: Sub
         : `They ${drift > 0 ? 'came closer together' : 'drifted apart'}: ${percent(from)} agreement at first, ${percent(to)} now.`,
       open: { about: 'agreement' },
     })
-    const mover = people.reduce((a, b) => (b.towards > a.towards ? b : a))
-    if (mover.towards >= 1) lines.push({ text: `${mover.name} gave the most ground, moving ${steps(mover.towards)} towards the others.`, open: { about: 'ground' } })
+    const most = Math.max(...people.map((p) => p.towards))
+    const movers = people.filter((p) => p.towards > most - 0.05).map((p) => p.name) // these come from averages, so rarely exactly the same
+    if (most >= 1) lines.push({ text: `${new Intl.ListFormat('en').format(movers)} gave the most ground, ${movers.length > 1 ? 'each ' : ''}moving ${steps(most)} towards the others.`, open: { about: 'ground' } })
   }
   const parts = turns.flatMap((t) => t.parts ?? [])
   if (parts.length) {

@@ -87,7 +87,7 @@ const newestOf = ({ provider, models }: ConnectedProvider, kind: RegExp): Pick |
 // Models that differ as much as possible, for a cast where everybody has their
 // own. The makers come before the shops that resell them. One local model is
 // enough: a second one would have to be loaded again every turn.
-export function mix(cloud: ConnectedProvider[], servers: LocalServers | null): Pick[] {
+export function mix(cloud: ConnectedProvider[], servers: LocalServers | null, custom: Pick[]): Pick[] {
   const vendors = cloud.filter((p) => !isAgent(p.provider));
   const makers = ["anthropic", "openai", "gemini", "xai", "deepseek", "mistral", "zai", "moonshot"];
   const inOrder = [...vendors.filter((p) => makers.includes(p.provider)), ...vendors.filter((p) => !makers.includes(p.provider))];
@@ -104,8 +104,13 @@ export function mix(cloud: ConnectedProvider[], servers: LocalServers | null): P
   for (const p of [...inOrder, ...cloud.filter((p) => isAgent(p.provider))]) {
     if (!picks.some((pick) => pick.provider === p.provider)) picks.push({ provider: p.provider, model: p.models[0].id });
   }
-  return picks;
+  return [...picks, ...custom];
 }
+
+// One from each server people added themselves. Last in line: nothing says
+// what's on them.
+export const pickCustom = (connected: ConnectedProvider[]): Pick[] =>
+  connected.filter((p) => !DIRECTORY.some((d) => d.id === p.provider)).map((p) => ({ provider: p.provider, model: p.models[0].id }));
 
 // Vendors that can be used right now: they've been tested, and still have a key
 export const cloudOnly = (connected: ConnectedProvider[], keys: Record<string, string>) =>

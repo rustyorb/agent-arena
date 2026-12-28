@@ -1,10 +1,12 @@
 // Branches: a new chat with everything up to one message, going its own way
 // from there. The two share nothing afterwards, so either can be deleted.
 import { randomUUID } from "node:crypto";
+import { copyFile, link } from "node:fs/promises";
 import { prisma } from "@/lib/db";
 import type { Message } from "@/lib/generated/prisma/client";
 import { isOutsider } from "@/lib/outsiders";
-import { addUp, type Marks, readScoreboard, type Scoreboard, type Verdict } from "@/lib/verdict";
+import { clipFile } from "@/lib/speech/clips";
+import { fromVerdicts, readScoreboard, type Scoreboard } from "@/lib/verdict";
 
 export async function branchOff(chatId: string, messageId: string) {
   const source = await prisma.conversation.findUnique({
@@ -30,7 +32,9 @@ export async function branchOff(chatId: string, messageId: string) {
       ...(run && { run: { create: { delay: run.delay, conductor: run.conductor, apiUrls: run.apiUrls } } }),
     },
   });
-  await copyMeasurements(id, new Map(kept.map(({ message, copy }) => [message.id, copy])));
+  const copies = new Map(kept.map(({ message, copy }) => [message.id, copy]));
+  await copyMeasurements(id, copies);
+  await copyClips(id, copies);
   return branch;
 }
 
@@ -45,6 +49,24 @@ async function copyMeasurements(chatId: string, copies: Map<string, string>) {
     await prisma.turnVectors.createMany({ data: moved(await prisma.turnVectors.findMany({ where })) });
   } catch (error) {
     console.error(`Copying measurements from ${chatId}:`, error);
+  }
+}
+
+// What was read aloud was paid for already. The same file under a second name
+// takes no room, and each chat can delete its own. Where a disk can't do that,
+// it's copied.
+async function copyClips(chatId: string, copies: Map<string, string>) {
+  try {
+    const clips = await prisma.clip.findMany({ where: { message: { conversationId: chatId } } });
+    const copied = await Promise.all(clips.filter((c) => copies.has(c.messageId)).map(async ({ id, messageId, voiceKey, seconds }) => {
+      const clip = { id: randomUUID(), messageId: copies.get(messageId)!, voiceKey, seconds, costUsd: 0 };
+      const [from, to] = [clipFile(id), clipFile(clip.id)];
+      // A file that's lost gets made again when somebody wants to hear it
+      return link(from, to).catch(() => copyFile(from, to)).then(() => [clip], () => []);
+    }));
+    await prisma.clip.createMany({ data: copied.flat() });
+  } catch (error) {
+    console.error(`Copying what was read aloud from ${chatId}:`, error);
   }
 }
 
@@ -64,29 +86,12 @@ export function scoresAfter(messages: Message[], at: number, now: string | null)
   if (last < 0) return null;
   const later = messages.slice(at + 1).some((m) => m.isJudge);
   const verdict = messages[last];
-  const then = !later && now ? readScoreboard(now) : verdict.scores ? readScoreboard(verdict.scores) : fromVerdicts(messages.slice(0, last + 1), now);
+  const upTo = messages.slice(0, last + 1);
+  const then = !later && now ? readScoreboard(now, upTo) : verdict.scores ? readScoreboard(verdict.scores) : fromVerdicts(upTo, readScoreboard(now).totals);
   // What was judged can only be what was said before the verdict. Fewer, if
   // some of it was deleted since.
   const before = messages.slice(0, last).filter((m) => !m.isJudge && !isOutsider(m.personaId)).length;
   return { ...then, lastJudgedCount: Math.min(then.lastJudgedCount, before) };
-}
-
-// Verdicts from before they kept their scoreboard still have the marks: in
-// what the card shows, or, older still, in their text:
-// "**Ann** — Logic 7/10 · Persuasion 8/10 · Style 6/10"
-function fromVerdicts(messages: Message[], now: string | null): Scoreboard {
-  const ids = new Map(Object.entries(readScoreboard(now).totals).map(([id, t]) => [t.name, id]));
-  messages.forEach((m) => { if (!m.isJudge && !ids.has(m.personaName)) ids.set(m.personaName, m.personaId); });
-
-  const history = messages.filter((m) => m.isJudge).map(({ content, verdict }): Record<string, Marks> => {
-    if (verdict) return Object.fromEntries((JSON.parse(verdict) as Verdict).scores.map(({ personaId, logic, persuasion, style }) => [personaId, { logic, persuasion, style }]));
-    const lines = content.matchAll(/^\*\*(.+?)\*\* — Logic ([\d.]+)\/10 · Persuasion ([\d.]+)\/10 · Style ([\d.]+)\/10/gm);
-    return Object.fromEntries([...lines].flatMap(([, name, logic, persuasion, style]) =>
-      ids.has(name) ? [[ids.get(name)!, { logic: Number(logic), persuasion: Number(persuasion), style: Number(style) }]] : []));
-  });
-  const board: Scoreboard = { rounds: history.length, lastJudgedCount: Infinity, history, totals: {} };
-  addUp(board, Object.fromEntries([...ids].map(([name, id]) => [id, name])));
-  return board;
 }
 
 const brief = { id: true, title: true, branchedFromId: true, branchedAtId: true, createdAt: true } as const;

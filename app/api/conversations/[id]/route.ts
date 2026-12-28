@@ -42,6 +42,8 @@ export async function PATCH(
     data: {
       ...(title !== undefined && { title }),
       ...(topic !== undefined && { topic }),
+      // What there was to be for or against belonged to the old topic
+      ...(topic !== undefined && topic !== before.topic && { proposition: null }),
       ...(mode !== undefined && { mode }),
       ...(status !== undefined && { status }),
       ...(direction !== undefined && { direction: String(direction ?? "").trim() || null }),

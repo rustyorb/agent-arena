@@ -47,23 +47,55 @@ export async function modelsOf(engine: string, settings: Settings, fresh = false
   return list.models;
 }
 
+const RETRY_AFTER = [3, 10, 30];
+
+// One busy moment at the vendor shouldn't lose an hour of recording. Only tries
+// again when there's a `signal`, which ends the waiting.
+export async function stubbornly<T>(what: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await what();
+    } catch (error) {
+      const passing = /\b(429|5\d\d)\b|fetch failed|timeout|ECONN|terminated/i.test((error as Error).message);
+      if (!signal || signal.aborted || !passing || attempt === RETRY_AFTER.length) throw error;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, RETRY_AFTER[attempt] * 1000);
+        signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+      if (signal.aborted) throw error;
+    }
+  }
+}
+
 const PIECE = 3000; // short enough that starting one over is no loss
 const LONGEST = 180_000;
 
-// Has `text` read, which must be cleaned already
-export async function voiceOver(ref: VoiceRef, text: string, settings: Settings): Promise<{ pcm: Buffer; costUsd: number | null }> {
+// It broke off in the middle, and the pieces before that were paid for
+export class BrokeOff extends Error {
+  constructor(reason: Error, readonly costUsd: number) {
+    super(reason.message);
+  }
+}
+
+// Has `text` read, which must be cleaned already. With a `signal` it's patient
+// with a service that's busy, until that's aborted.
+export async function voiceOver(ref: VoiceRef, text: string, settings: Settings, signal?: AbortSignal): Promise<{ pcm: Buffer; costUsd: number | null }> {
   const access = accessTo(ref.engine, settings);
   const model = (await modelsOf(ref.engine, settings)).find((m) => m.id === ref.model);
   const pieces: Buffer[] = [];
   let costUsd: number | null = 0;
-  for (const piece of splitForSpeech(text, Math.min(PIECE, model?.maxChars ?? PIECE))) {
-    const sound = await engines[ref.engine].say(
-      { model: ref.model, voice: ref.voice, text: piece, signal: AbortSignal.timeout(LONGEST) }, access
-    );
-    if (sound.pcm.length < 2) throw new Error(`${engineInfo(ref.engine)!.name} sent no sound`);
-    pieces.push(normalize(sound));
-    const cost: number | null = sound.costUsd ?? priceFor(model, piece.length);
-    costUsd = costUsd === null || cost === null ? null : costUsd + cost;
+  try {
+    for (const piece of splitForSpeech(text, Math.min(PIECE, model?.maxChars ?? PIECE))) {
+      const sound = await stubbornly(
+        () => engines[ref.engine].say({ model: ref.model, voice: ref.voice, text: piece, signal: AbortSignal.timeout(LONGEST) }, access), signal
+      );
+      if (sound.pcm.length < 2) throw new Error(`${engineInfo(ref.engine)!.name} sent no sound`);
+      pieces.push(normalize(sound));
+      const cost: number | null = sound.costUsd ?? priceFor(model, piece.length);
+      costUsd = costUsd === null || cost === null ? null : costUsd + cost;
+    }
+  } catch (error) {
+    throw new BrokeOff(error as Error, costUsd ?? 0);
   }
   return { pcm: even(Buffer.concat(pieces)), costUsd };
 }

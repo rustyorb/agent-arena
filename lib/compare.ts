@@ -1,6 +1,6 @@
 // What two branches have in common, and how they went on from there
 import { isOutsider } from '@/lib/outsiders'
-import { type ArenaMessage, type Conversation, priceOf } from '@/lib/use-arena'
+import { type ArenaMessage, type Conversation, spendOf } from '@/lib/use-arena'
 import { readScoreboard } from '@/lib/verdict'
 
 const origin = (m: ArenaMessage) => m.originId ?? m.id
@@ -27,8 +27,8 @@ export function tally(messages: ArenaMessage[]): Tally {
     const s = speakers.get(m.personaId) ?? { name: m.personaName, turns: 0, words: 0 }
     speakers.set(m.personaId, { name: s.name, turns: s.turns + 1, words: s.words + wordsIn(m.content) })
   }
-  const { total, unpriced } = priceOf(messages)
+  const { total, unpriced } = spendOf(messages)
   return { turns: said.filter((m) => !isOutsider(m.personaId)).length, cost: total, unpriced, speakers }
 }
 
-export const pointsIn = (chat: Conversation) => (chat.judgeId || chat.scores ? readScoreboard(chat.scores).totals : null)
+export const pointsIn = (chat: Conversation) => (chat.judgeId || chat.scores ? readScoreboard(chat.scores, chat.messages).totals : null)

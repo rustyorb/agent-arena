@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { chatChanged } from "@/lib/runner";
-import { whyNot } from "@/lib/speech";
+import { BrokeOff, whyNot } from "@/lib/speech";
 import { castVoices, makeClip, SpeechRefused } from "@/lib/speech/clips";
 import { cleanForSpeech } from "@/lib/speech/text";
 
@@ -17,13 +17,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!cleanForSpeech(found.content)) return NextResponse.json({ clip: null });
   const { conversation, ...message } = found;
   try {
-    const voice = (await castVoices(conversation, speech, settings))[message.personaId];
+    const voice = (await castVoices(conversation, [message.personaId], speech, settings))[message.personaId];
     if (!voice) return NextResponse.json({ error: "Nobody has been chosen to read aloud" }, { status: 400 });
     const asked = Date.now();
     const clip = await makeClip(conversation, message, voice, settings);
     if (clip.costUsd !== 0 && clip.createdAt.getTime() >= asked) chatChanged(conversation.id); // the chat costs more now
     return NextResponse.json({ clip: { id: clip.id, seconds: clip.seconds } });
   } catch (error) {
+    if (error instanceof BrokeOff && error.costUsd) chatChanged(conversation.id);
     return NextResponse.json({ error: whyNot(error) }, { status: error instanceof SpeechRefused ? error.status : 502 });
   }
 }

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { listedVariables } from "../mcp";
 
 const WINDOWS = process.platform === "win32";
 
@@ -18,12 +19,14 @@ export function findProgram(name: string): string | undefined {
 
 // These agents must run on the user's own login. A key in the environment would
 // quietly take over and bill it, and a parent agent's variables confuse them.
-// The other vendors' keys are none of their business either.
+// The other vendors' keys are none of their business either, and neither are
+// those of the MCP servers: Claude Code passes all it has on to every server.
 function agentEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
+  const listed = new Set(listedVariables());
   const keep = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", "CODEX_HOME", "GROK_HOME"]);
   for (const name of Object.keys(env)) {
-    if (/^(CLAUDE|ANTHROPIC|OPENAI|CODEX|XAI|GROK|GEMINI|GOOGLE)|API_?KEY|TOKEN|SECRET|PASSWORD/i.test(name) && !keep.has(name)) delete env[name];
+    if ((listed.has(name.toUpperCase()) || /^(CLAUDE|ANTHROPIC|OPENAI|CODEX|XAI|GROK|GEMINI|GOOGLE)|API_?KEY|TOKEN|SECRET|PASSWORD/i.test(name)) && !keep.has(name)) delete env[name];
   }
   return env;
 }
@@ -44,6 +47,8 @@ const LONGEST_TURN = 10 * 60 * 1000;
 export async function* runJsonLines({ program, args, input, cwd, env, signal }: ProgramRun): AsyncGenerator<any> {
   signal?.throwIfAborted();
   const shim = /\.(cmd|bat)$/i.test(program);
+  // After one of these, cmd.exe may read the rest as a command
+  if (shim && args.some((a) => /["\r\n]/.test(a))) throw new Error("one of its settings has a double quote or a line break in it, which it can't be given");
   const child = shim
     ? spawn("cmd.exe", ["/d", "/s", "/c", `"${[program, ...args].map((a) => `"${a}"`).join(" ")}"`], {
         cwd, env: { ...agentEnv(), ...env }, windowsHide: true, windowsVerbatimArguments: true,

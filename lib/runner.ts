@@ -129,7 +129,10 @@ export const personaChanged = () => drivers.forEach((_, id) => chatChanged(id));
 function keepMeasuring(id: string, afresh = false) {
   const read = async () => {
     const on = await prisma.conversation.count({ where: { id, OR: [{ labelModel: { not: null } }, { embedModel: { not: null } }] } });
-    if (!on) return;
+    if (!on) {
+      if (afresh) emit(id, { type: "measured" }); // it was just switched off
+      return;
+    }
     await measure(id, async () => {
       const run = await row(id);
       const apiUrls = JSON.parse(run.apiUrls);
@@ -521,7 +524,8 @@ export async function offerKeys(keys: Keys, urls: Keys = {}) {
   for (const run of await prisma.run.findMany({ where: { status: "waiting" } })) {
     Object.assign(driver(run.conversationId).access, accessFrom(keys, urls));
     const apiUrls = JSON.stringify({ ...JSON.parse(run.apiUrls), ...urls });
-    await pickUp(await update(run.conversationId, { apiUrls }));
+    await update(run.conversationId, { apiUrls });
+    await pickUp({ ...run, apiUrls }); // as it was found, or a Stop since then goes unnoticed
   }
 }
 
