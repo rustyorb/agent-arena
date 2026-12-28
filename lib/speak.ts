@@ -22,6 +22,7 @@ export async function* speak(
   let thoughts = "";
   let before = 0; // how much of that came before the latest lookup
   let said = false;
+  let refused = false; // asking again only gets, and costs, the same
 
   for await (const event of provider.chat({ ...config, thinkingLimit }, apiKey)) {
     if (event.type === "text" && event.text.trim()) said = true;
@@ -29,12 +30,13 @@ export async function* speak(
     if (event.type === "thinking") thoughts += event.text;
     // Going through what it found is a request of its own, so the count starts over
     if (event.type === "lookup") before = thoughts.length;
+    if (event.type === "stop") refused = event.reason === "refusal";
     yield event;
     // Leaving the loop hangs up, and the server stops generating
     if (thinkingLimit && !said && estimateTokens(thoughts.slice(before)) >= thinkingLimit) break;
   }
   config.signal?.throwIfAborted();
-  if (said) return;
+  if (said || refused) return;
 
   const again: ChatConfig = { ...config, maxTokens: Math.max(4096, (config.maxTokens ?? 1024) * 2) };
   const found = config.toolbox?.notes.join("\n\n");

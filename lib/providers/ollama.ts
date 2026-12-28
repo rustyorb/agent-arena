@@ -1,4 +1,5 @@
 import { NO_TOOLS } from "./completions";
+import { steppingDown } from "./format";
 import { noTools, postJson, readJsonStream, replyBudget, withInstruction } from "./http";
 import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
 
@@ -45,6 +46,7 @@ export const ollama: AIProvider = {
       // has no top-level `system` field and silently drops one.
       messages: withInstruction(config),
       think,
+      ...(config.format && { format: config.format.schema }),
       options: {
         temperature: config.temperature ?? 0.7,
         ...(config.contextTokens ? { num_ctx: config.contextTokens } : {}),
@@ -60,6 +62,7 @@ export const ollama: AIProvider = {
       const res = await postJson(this.name, `${this.baseUrl}/api/chat`, {}, body, {
         signal: config.signal,
         fallbacks: step > 1 ? [] : [
+          ...steppingDown((b) => { if (b.format) b.format = "json"; }, (b) => { delete b.format; }),
           { match: NO_TOOLS, apply: (b) => { delete b.tools; } },
           // "model does not support thinking"
           { match: /think/i, apply: (b) => { delete b.think; } },
@@ -80,6 +83,7 @@ export const ollama: AIProvider = {
         }
         message.tool_calls.push(...(json.message?.tool_calls ?? []));
         if (json.done) {
+          yield { type: "stop", reason: json.done_reason === "length" ? "length" : "end" };
           yield {
             type: "usage",
             usage: { input: json.prompt_eval_count ?? 0, output: json.eval_count ?? 0, cached: 0, cacheWrite: 0 },

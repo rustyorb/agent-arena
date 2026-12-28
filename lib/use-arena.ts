@@ -6,14 +6,8 @@ import type { ConductorSettings } from '@/lib/conductor'
 import { advance, type LiveTurn, type RunCommand, type RunEvent, type RunState } from '@/lib/run-state'
 import { HUMAN_ID, isOutsider } from '@/lib/outsiders'
 import { asSaid } from '@/lib/sources'
+import { readScoreboard } from '@/lib/verdict'
 import { initVoices, speak, stopSpeaking } from '@/lib/voice'
-
-export interface ScoreboardData {
-  rounds: number
-  lastJudgedCount: number
-  totals: Record<string, { name: string; logic: number; persuasion: number; style: number; total: number }>
-  winner?: { personaId: string; name: string; statement: string }
-}
 
 export interface ArenaMessage {
   id: string
@@ -23,6 +17,7 @@ export interface ArenaMessage {
   content: string
   thinking: string | null
   isJudge: boolean
+  verdict: string | null // JSON Verdict
   createdAt: string
   inputTokens: number | null
   cachedTokens: number | null
@@ -55,6 +50,7 @@ export interface Conversation {
   judgeId: string | null
   scores: string | null
   budgetUsd: number
+  sideCostUsd: number
   direction: string | null
   messages: ArenaMessage[]
 }
@@ -87,9 +83,6 @@ export const spendOf = (messages: ArenaMessage[]) => ({
   unpriced: messages.filter((m) => m.outputTokens && m.costUsd === null).length,
 })
 
-const parseScores = (c: Conversation): ScoreboardData =>
-  c.scores ? JSON.parse(c.scores) : { rounds: 0, lastJudgedCount: 0, totals: {} }
-
 const postJson = async (url: string, body: unknown, method = 'POST') => {
   const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'The server did not accept that.')
@@ -107,6 +100,7 @@ export function useArena(id: string) {
   const [connected, setConnected] = useState(true)
   const [gone, setGone] = useState(false)
   const [voiceOn, setVoiceOn] = useState(false)
+  const [measured, setMeasured] = useState(0) // goes up when the Dynamics page has more to show
 
   const fail = useCallback(
     (title: string, error: unknown) =>
@@ -141,6 +135,9 @@ export function useArena(id: string) {
       case 'aside':
       case 'lookup':
         setLive((prev) => prev && advance(prev, event))
+        break
+      case 'measured':
+        setMeasured((n) => n + 1)
         break
       case 'changed':
         load().catch((error) => fail('Could not refresh the conversation', error))
@@ -249,7 +246,7 @@ export function useArena(id: string) {
   // The new state comes in on the stream. The one in the answer can be older by
   // the time it gets here, so it isn't used.
   const send = (command: RunCommand) => {
-    const talks = command.action === 'start' || command.action === 'turn' || command.action === 'verdict' || command.action === 'redo'
+    const talks = command.action === 'start' || command.action === 'turn' || command.action === 'verdict' || command.action === 'redo' || command.action === 'measure'
     if (command.action === 'pause' || command.action === 'stop') stopSpeaking()
     return attempt('That did not work', () => postJson(`/api/conversations/${id}/run`, { ...command, ...(talks && requestSettings()) }))
   }
@@ -281,6 +278,7 @@ export function useArena(id: string) {
   }
 
   const status = run?.status ?? 'idle'
+  const spend = spendOf(messages)
   return {
     conversation,
     messages,
@@ -295,7 +293,7 @@ export function useArena(id: string) {
     talking: Boolean(live || run?.judging), // somebody has the floor right now
     going: status === 'running' || status === 'pausing',
     turns: spokenTurns(messages),
-    scoreboard: conversation?.judgeId ? parseScores(conversation) : null,
+    scoreboard: conversation?.judgeId ? readScoreboard(conversation.scores) : null,
     send,
     people,
     say,
@@ -308,7 +306,8 @@ export function useArena(id: string) {
       const { [personaId]: _, ...rest } = run?.whispers ?? {}
       return send({ action: 'set', whispers: note ? { ...rest, [personaId]: note } : rest })
     },
-    spend: spendOf(messages),
+    spend: { ...spend, total: spend.total + (conversation?.sideCostUsd ?? 0) },
+    measured,
     voiceOn,
     toggleVoice,
   }

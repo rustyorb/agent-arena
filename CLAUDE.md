@@ -39,6 +39,9 @@ Each file exports an object implementing the `AIProvider` interface (`types.ts`)
 - **Temperature** isn't sent to Claude or OpenAI reasoning models. `knobs.ts` is the browser-safe answer to which settings still do something
 - Thinking counts against the output cap, so `replyBudget()` asks for more when a model thinks
 - **Have a model answer through `lib/speak.ts`, not `provider.chat()` directly.** It cuts a local model off after `localThinking` tokens of thinking (Prompt Lab, 1024), and asks anyone who thought but said nothing once more, handing them their own thoughts
+- **Answers as JSON** go through `askForJson()` in `lib/ask-json.ts`, never through a regex. It sends `ChatConfig.format`, checks the answer, lets the model repair it once, and throws a `NoAnswer` that carries what it cost. `format.ts` has each vendor's field for it and steps down when a model refuses: schema, any JSON, nothing. Always put the shape in the prompt as well
+- **Schemas every vendor takes:** all fields required, nothing extra, no minimum or maximum (list the numbers), no names or topics in them, and no field called `effort`, `temperature` or `reasoning`, or a complaint about the schema trips the wrong fallback. `object()` and `oneOf()` build them
+- The `stop` event says why a reply ended. `speak()` doesn't ask again after a `refusal`
 - `ChatConfig.instruction` is this turn's stage direction, plus the whisper if there is one. It travels separately from `messages` because it moves every turn, and a prompt cache has to end just before it
 - **Prompt caching depends on the start of the prompt not changing.** Anthropic and GPT-5.6+ get an explicit cache mark at the end of the history; X.AI and older GPTs cache by themselves and get a `cacheKey`. Anything new that varies per turn belongs after the history, not before it
 - Ollama's `/api/chat` has no top-level `system` field. The persona prompt must stay in `messages`
@@ -68,6 +71,7 @@ Claude Code, Codex, Grok and Gemini CLI as personas, on the logins of the comput
 - **No tools unless the persona has a folder, and only Claude Code and Gemini CLI can have one** (`folders` in `directory.ts`). Codex and Grok can read the whole computer once they have file tools: Codex refuses to be confined on Windows, Grok's confinement is Linux and macOS only. Claude Code is kept in by `blockReadsOutsideWorkingDirectories`, and `--setting-sources ""` keeps the user's own permission rules out
 - Folders come from `ARENA_FOLDERS` in `.env` and personas pick one by name. The app answers to the whole network, so a path from the page must never be read
 - `AgentSession` remembers each agent's session per chat, so a turn only sends what it missed: everything after `heardId` that isn't its own. A session is dropped, and the whole transcript sent, when the agent's last message isn't the one it remembers or when `brief`, a hash of its instructions, has changed. The row is deleted before a turn and written after it, because a stopped turn stays in the program's own record
+- Claude Code and Codex can be held to a JSON schema (`--json-schema`, `--output-schema`). The others only get it in the prompt
 - They run in `~/.agent-arena/<chat>_<persona>/`, outside any repo, so no CLAUDE.md leaks into the persona
 
 ### Runs: the server drives (`lib/runner.ts`)
@@ -90,12 +94,27 @@ A chat runs on the server with one loop per chat. Pages only watch and send comm
 
 - **`lib/turn.ts`**: `runTurn()` is one whole turn: load the conversation, pick the speaker, build the prompt, stream, retry an empty reply once, save. An aborted turn is not saved
 - **`lib/judge.ts`**: `runJudge()` is one judging round. The runner calls it once everybody has had another turn
+  - The judge never sees names, only seats (P1, P2), which rotate every round. The server turns them back into people
+  - `Conversation.scores` keeps every round, and `totals` are averages. `Message.verdict` is what the card shows (`lib/verdict.ts` has both shapes), `content` the same as text
+  - A final verdict gets the whole debate. With nothing new to score it only names a winner
+  - `lib/fact-check.ts` runs first when the judge has web search on, or a debater gave sources. A claim only holds up, or doesn't, with a page to show for it. When nothing was looked up it's an ordinary verdict, and the card says so
 - **`lib/orchestrator/turn-manager.ts`**: decides who speaks next per mode (free/debate/interview/round-robin) and builds the prompt
 - **How much history they see:** all of it, unless it outgrows the model. `contextWindow()` in `knobs.ts` has the sizes; local and custom servers use the Prompt Lab's `localContext`. The oldest messages are then dropped a quarter-window at a time (one per turn would break caching), and the speaker is reminded of their opening
-- **Money:** providers yield a `usage` event, `lib/pricing.ts` turns it into dollars, and it's stored on the message. An unknown price is `null`, never 0. `Conversation.budgetUsd` (default 5, 0 = none) is checked before each turn, so it can overshoot by one reply at most, or by one turn's worth of requests when they look things up. Vendor searches are billed on top (`usage.searches`). Prices were copied from vendor pages; update them there
+- **Money:** providers yield a `usage` event, `lib/pricing.ts` turns it into dollars, and it's stored on the message. An unknown price is `null`, never 0. `Conversation.sideCostUsd` holds what no message can: measuring, and verdicts that failed. `Conversation.budgetUsd` (default 5, 0 = none) is checked before each turn, verdict and label, so it can overshoot by one reply at most, or by one turn's worth of requests when they look things up. Vendor searches are billed on top (`usage.searches`). Prices were copied from vendor pages; update them there
 - **Outsiders** (`lib/outsiders.ts`) are voices that aren't members: `human` and `narrator`. The narrator shows up in prompts as `[Scene: ...]`
 - `Conversation.direction` is a standing note to everyone. It rides with the turn instruction, like whispers
 - `Message.thinking` is stored but never put in anybody's prompt, not even the thinker's
+
+### Dynamics (`/chat/[id]/dynamics`)
+
+Measures how a chat develops. Off until a model is picked on that page.
+
+- **`lib/measure.ts`** reads along in the background, one reader per chat. The runner starts it after every change and never awaits it. Something that fails leaves a gap, never a zero, and never pauses the chat, also when the label model's key is missing after a restart
+- **Labels** (`lib/labels.ts`): a small model says for one turn where it stands on `Conversation.proposition`, how it answers the others, and whether it gives a reason for giving in. Quotes are looked up in the message; one that isn't there is dropped
+- **Nothing needs invalidating.** A label stores a hash of all the model was shown (`basis`), and vectors store the sentences they're for. When either would be different now, it's stale. So changing the prompt relabels every chat that's being measured
+- **Embeddings** (`lib/embed.ts`), on Ollama or LM Studio only, tell whether a sentence was said before. Each model has its own scale, so `calibrate()` finds the threshold with the pairs in `lib/calibration.ts`. **They can't tell "should" from "should not"**: never show them as agreement or stance
+- **`lib/dynamics.ts`** is the arithmetic, and the place to look up what a number means. The rule for "caved" was tuned on two short made-up chats, so it's a pointer to turns worth reading, not a verdict
+- Every number on the page opens what it's based on (`components/dynamics/details.tsx`). Keep it that way
 
 ### State Management
 
@@ -106,10 +125,12 @@ Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena
 | Route | Methods | Purpose |
 |---|---|---|
 | `/api/chat` | POST | Executes the next turn, server-orchestrated. Body: `{conversationId, apiKeys, whisper?}`. Server loads the conversation, picks the speaker via `TurnManager`, builds the prompt (injecting any whisper note into the system prompt), and streams SSE lines `data: {type: 'persona'\|'thinking'\|'content'\|'done'\|'error', data}` |
-| `/api/chat/judge` | POST | AI Judge round. Body: `{conversationId, apiKeys, final?}`. Non-streaming: judge persona scores unjudged messages (logic/persuasion/style JSON), accumulates `Conversation.scores`, stores an `isJudge` verdict message; `final: true` also declares a winner |
+| `/api/chat/judge` | POST | AI Judge round. Body: `{conversationId, apiKeys, final?}`. Non-streaming: judge persona checks the facts if it can, scores unjudged messages, averages them in `Conversation.scores`, stores an `isJudge` verdict message; `final: true` also declares a winner |
 | `/api/personas/generate` | POST | Persona Forge. Body: `{seed?, existing?, provider, model, apiKeys}` — AI-generates persona fields from a seed, completes partially-filled forms (filled fields are kept verbatim), or invents a random persona when both are empty |
 | `/api/conversations` | GET, POST | List/create conversations |
 | `/api/conversations/[id]` | GET, PUT, DELETE | Single conversation CRUD |
+| `/api/conversations/[id]/dynamics` | GET | What has been measured so far. The `measure` run command turns it on, changes it, and catches up |
+| `/api/embedders` | POST | The embedding models on Ollama and LM Studio. Body: `{apiUrls?}` |
 | `/api/conversations/[id]/messages` | GET, POST | Fetch messages / inject human messages |
 | `/api/conversations/[id]/export` | GET | Export conversation as Markdown or JSON (?format=markdown\|json) |
 | `/api/personas` | GET, POST | List/create personas |
@@ -128,12 +149,13 @@ Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena
 | `/chat/new` | Create conversation (select personas, topic, mode, optional AI judge) + Instant Matchups (one-click preset arenas from `lib/matchups.ts`) |
 | `/chat/[id]` | The group chat: streaming turns, auto-continue, joining in, members panel with whispers and scores, judge verdicts, read-aloud, statistics, export |
 | `/chat/[id]/replay` | The same thread typed out again, with speed control |
+| `/chat/[id]/dynamics` | Who stands where, who gives way, who repeats whom |
 
 ### Database (SQLite via Prisma)
 
 Prisma 7: the client is generated into `lib/generated/prisma` (gitignored) and imported from there, never from `@prisma/client`. The URL lives in `lib/database-url.ts`, shared by the app and `prisma.config.ts`; the default is `file:./prisma/dev.db`, relative to the project root. `lib/db.ts` sets the SQLite adapter's `timestampFormat` to `unixepoch-ms` to match rows written by Prisma 5. Don't remove it: mixed formats break every `orderBy: createdAt`.
 
-Schema at `prisma/schema.prisma` with 4 models: `Persona`, `Conversation`, `Message`, `ApiKey`. The `Conversation.personas` field stores a JSON-stringified array of persona IDs, `Conversation.status` tracks lifecycle (`created`/`running`/`paused`/`stopped`), `Conversation.judgeId` optionally names a judge persona (never a combatant), and `Conversation.scores` holds the accumulated JSON scoreboard (`{rounds, lastJudgedCount, totals, winner?}`). `Message.isJudge` flags judge verdict messages — they're excluded from turn-taking history and the turn cap. Messages cascade-delete with their conversation.
+Schema at `prisma/schema.prisma` with 4 models: `Persona`, `Conversation`, `Message`, `ApiKey`. The `Conversation.personas` field stores a JSON-stringified array of persona IDs, `Conversation.status` tracks lifecycle (`created`/`running`/`paused`/`stopped`), `Conversation.judgeId` optionally names a judge persona (never a combatant), and `Conversation.scores` holds the JSON scoreboard (`{rounds, lastJudgedCount, history, totals, winner?}`). `Message.isJudge` flags judge verdict messages — they're excluded from turn-taking history and the turn cap. Messages cascade-delete with their conversation.
 
 ### UI
 
@@ -158,7 +180,8 @@ shadcn/ui (new-york style) with Radix primitives in `components/ui/`. Dark by de
 - `lib/persona-writer.ts` — writes one persona field at a time (the buttons in the persona editor): from the other fields when it's empty, building on the text when it isn't. A new field needs an entry in `FIELDS`: what to ask, and how to read the answer
 - `lib/matchups.ts` — Instant Matchup presets (personas + topic + mode + optional judge per preset)
 - `lib/voice.ts` — Voice Mode: Web Speech API TTS with a deterministic per-persona voice/pitch/rate (hash of persona ID)
-- `lib/extract-json.ts` — pulls the first JSON object out of a model response (used by judge + persona-generate routes)
+- `lib/blind.ts` — swaps names for stand-ins and back, for models that score or label
+- `lib/suggest.ts` — which connected model to suggest for reading along
 
 ## Key Patterns
 

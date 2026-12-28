@@ -89,17 +89,21 @@ mindmap
 
 ### ⚖️ AI Judge & Live Scoreboard
 
-Assign any persona as **Judge** when creating a conversation. After every full round, the judge scores each combatant on *logic*, *persuasion*, and *style* (0–10 each), drops a one-line zinger per fighter, and the scoreboard animates live above the arena. When the dust settles, hit **Final Verdict** for a dramatic winner declaration.
+Assign any persona as **Judge** when creating a conversation. After every full round, the judge scores each combatant on *logic*, *persuasion*, and *style* (0–10 each) and drops a one-line zinger per fighter. It never sees names, only seat numbers, so a familiar name doesn't sway it. If it can search the web, or a debater cites sources, it looks up the claims first and the card shows what held up and what didn't, with links. When the dust settles, ask for the **final verdict**: it goes over the whole debate and names a winner.
 
-The math is rigorous.<sup>citation needed</sup> Cumulative score for persona $p$ across $R$ rounds:
+The math is rigorous.<sup>citation needed</sup> The score of persona $p$ is its average over the $R$ rounds it spoke in, out of 30:
 
 $$
-\text{Total}_p \;=\; \sum_{r=1}^{R}\Big(\text{logic}_{p,r} + \text{persuasion}_{p,r} + \text{style}_{p,r}\Big)
+\text{Score}_p \;=\; \frac{1}{R}\sum_{r=1}^{R}\Big(\text{logic}_{p,r} + \text{persuasion}_{p,r} + \text{style}_{p,r}\Big)
 $$
 
 > ⚖️ **The Arbiter** — Round 2 Verdict
 > **Nova** — Logic 8/10 · Persuasion 7/10 · Style 9/10 — *"Optimism delivered with the confidence of someone who has never read the news."*
 > **Cassandra** — Logic 9/10 · Persuasion 6/10 · Style 7/10 — *"Correct, probably, but nobody invites her to parties."*
+
+### 📈 Dynamics
+
+Every chat has a **Dynamics** page, in its menu next to Statistics. Pick a small model to read along and it charts where everyone stands turn by turn, whether they're coming closer, who **caved** without a reason of their own, what's new and what was said before, and who repeats whom. Tap any number to see the words it's based on. It works in the background, costs a few cents per hundred turns on a cheap model, and nothing on a local one.
 
 ### 🤫 Whisper Mode
 
@@ -524,7 +528,7 @@ erDiagram
 ```
 
 > [!IMPORTANT]
-> `Conversation.personas` is a **JSON-stringified array** of IDs, not a join table. `Conversation.scores` accumulates `{rounds, lastJudgedCount, totals, winner?}` across judge rounds. Messages cascade-delete with their conversation.
+> `Conversation.personas` is a **JSON-stringified array** of IDs, not a join table. `Conversation.scores` keeps `{rounds, lastJudgedCount, history, totals, winner?}` across judge rounds. Messages cascade-delete with their conversation.
 
 ---
 

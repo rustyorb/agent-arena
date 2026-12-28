@@ -1,6 +1,7 @@
 import { parseArgs, Talk } from "../tools";
+import { steppingDown } from "./format";
 import { Fallback, noWebSearch, postJson, readJsonStream, splitSystem, thinkingTokenBudget } from "./http";
-import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
+import { AIProvider, Model, ChatConfig, ChatEvent, StopReason } from "./types";
 
 // Used only when GET /models can't be reached (or there's no key yet)
 const FALLBACK_MODELS = [
@@ -9,6 +10,13 @@ const FALLBACK_MODELS = [
   { id: "claude-haiku-5-5", name: "Claude Haiku 5.5" },
   { id: "claude-fable-5-2", name: "Claude Fable 5.2" },
 ].map((m): Model => ({ ...m, provider: "anthropic" }));
+
+const STOPPED: Record<string, StopReason> = {
+  max_tokens: "length",
+  model_context_window_exceeded: "length",
+  refusal: "refusal",
+  schema_enforcement_failed: "schema",
+};
 
 const authHeaders = (key: string) => ({
   "x-api-key": key,
@@ -60,7 +68,10 @@ export const anthropic: AIProvider = {
       model: config.model,
       max_tokens: thinkingTokenBudget(config),
       thinking: { type: "adaptive", display: "summarized" },
-      output_config: { effort: config.effort ?? "low" },
+      output_config: {
+        effort: config.effort ?? "low",
+        ...(config.format && { format: { type: "json_schema", schema: config.format.schema } }),
+      },
       ...(system && { system }),
       messages: rest.map((m, i) => ({
         role: m.role,
@@ -79,6 +90,7 @@ export const anthropic: AIProvider = {
       stream: true,
     };
     const fallbacks: Fallback[] = [
+      ...steppingDown((b) => { delete b.output_config?.format; }),
       {
         match: /web.?search/i,
         apply: (b) => {
@@ -89,7 +101,10 @@ export const anthropic: AIProvider = {
       // Models that can't go this high
       { match: /effort.*(max|xhigh)|(max|xhigh).*effort/i, apply: (b) => { b.output_config.effort = "high"; } },
       // Haiku 4.5 has no effort levels, and thinks to a token budget instead
-      { match: /output_config|effort/i, apply: (b) => { delete b.output_config; } },
+      { match: /output_config|effort/i, apply: (b) => {
+        delete b.output_config?.effort;
+        if (!b.output_config?.format) delete b.output_config;
+      } },
       {
         match: /thinking/i,
         apply: (b) => {
@@ -166,6 +181,7 @@ class Reply {
         case "message_delta":
           count(json.usage);
           stop = json.delta?.stop_reason ?? stop;
+          if (stop) yield { type: "stop", reason: STOPPED[stop] ?? "end" };
           break;
         case "message_stop":
           yield { type: "usage", usage };

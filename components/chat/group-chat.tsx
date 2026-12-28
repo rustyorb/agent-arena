@@ -77,6 +77,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={arena.toggleVoice}>{arena.voiceOn ? 'Stop reading turns aloud' : 'Read turns aloud'}</DropdownMenuItem>
               <DropdownMenuItem onClick={() => setStats(true)}>Statistics</DropdownMenuItem>
+              <DropdownMenuItem asChild><Link href={`/chat/${conversation.id}/dynamics`}>Dynamics</Link></DropdownMenuItem>
               {messages.length > 0 && <DropdownMenuItem asChild><Link href={`/chat/${conversation.id}/replay`}>Watch the replay</Link></DropdownMenuItem>}
               <DropdownMenuSeparator />
               <DropdownMenuItem asChild><a href={exportUrl('markdown')} download>Export as Markdown</a></DropdownMenuItem>

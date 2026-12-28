@@ -36,6 +36,10 @@ model Conversation {
   status    String    @default("created") // created, running, paused, stopped
   direction String?   // standing note to everyone, in force until it is cleared
   budgetUsd Float     @default(5) // no new turns once this much is spent; 0 = no limit
+  sideCostUsd Float   @default(0) // spent on this chat outside its messages: measuring, and verdicts that failed
+  labelModel  String? // "provider/model" that labels each turn for the Dynamics page
+  embedModel  String? // "provider/model" that compares sentences there
+  proposition String? // what people are for or against. "" = nothing, null = not worked out yet
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   messages  Message[]
@@ -59,7 +63,37 @@ model Message {
   cachedTokens   Int?
   outputTokens   Int?
   costUsd        Float?       // null = unknown price, 0 = free
+  verdict        String?      // JSON Verdict, on a judge's message
+  label          TurnLabel?
+  vectors        TurnVectors?
   createdAt      DateTime     @default(now())
+}
+
+// What a small model made of one turn. Can be made again at any time.
+model TurnLabel {
+  messageId String  @id
+  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  basis     String  // hash of the model and all it was shown: if that would be different now, the label is stale
+  quote     String
+  stance    Int?    // -3 against the proposition to 3 for it, null = off topic
+  reply     String  // rejects, disputes, neither, accepts_part, accepts_all
+  because   String  // the reason they gave for accepting, in their words
+  praise    String  // none, polite, gushing
+}
+
+// The sentences of one message, and where an embedding model puts them
+model TurnVectors {
+  messageId String  @id
+  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  model     String
+  sentences String  // JSON array. Stale when the message no longer splits into these
+  vectors   Bytes   // 32-bit floats, one vector after the other
+}
+
+// How alike two sentences have to be before an embedding model means the same by them
+model Embedder {
+  model     String @id
+  threshold Float? // null = it can't tell
 }
 
 // How a chat is being driven. Lives in the database so it survives a restart;

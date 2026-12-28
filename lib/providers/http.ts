@@ -40,6 +40,9 @@ export function withInstruction({ messages, instruction }: ChatConfig): ChatMess
   return [...messages.slice(0, -1), { ...last, content: `${last.content}\n\n${instruction}` }];
 }
 
+// Worth another go by itself: the vendor is busy, or the network blinked
+export const passing = (message: string) => /\b(429|5\d\d)\b|overloaded|rate.?limit|fetch failed|timed? ?out|ECONN|terminated/i.test(message);
+
 // A parameter some models refuse: how to spot that in the error, and how to
 // send the request without it.
 export interface Fallback {
