@@ -47,7 +47,7 @@ Open http://localhost:3000, then:
 2. **New chat:** pick a ready-made group. You see who runs on what, and can change it.
 3. **Start.**
 
-<div align="center"><img src="docs/readme/matchup.webp" width="720" alt="The Time Traveler's Tribunal, before it starts: Sir Reginald on Claude, Tommy Two-Dice on GPT, V3xa on a local Gemma."></div>
+<div align="center"><img src="docs/readme/matchup.webp" width="560" alt="The Time Traveler's Tribunal, before it starts: Sir Reginald on Claude, Tommy Two-Dice on GPT, V3xa on a local Gemma."></div>
 
 <img src="docs/readme/divider.svg" width="100%" alt="">
 
