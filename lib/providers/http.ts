@@ -1,5 +1,5 @@
 // Request and stream plumbing shared by the providers.
-import { ChatConfig, ChatMessage, Effort } from "./types";
+import { ChatConfig, ChatEvent, ChatMessage, Effort } from "./types";
 
 // Thinking tokens count against the output cap, so a 1024-token persona can
 // spend everything thinking and say nothing. Always at least doubles the ask,
@@ -47,6 +47,17 @@ export interface Fallback {
   apply(body: Record<string, any>): void;
 }
 
+// Said out loud, or a persona that was meant to look things up would seem to
+// have done it
+export const noWebSearch: ChatEvent = {
+  type: "lookup",
+  lookup: { id: "no-web", kind: "web", name: "web", status: "failed", note: "This model can't search the web." },
+};
+export const noTools: ChatEvent = {
+  type: "lookup",
+  lookup: { id: "no-tools", kind: "tool", name: "tools", status: "failed", note: "This model can't use tools, so it can't look anything up." },
+};
+
 export const dropping = (...keys: string[]): Fallback[] =>
   keys.map((key) => ({
     match: new RegExp(key, "i"),
@@ -56,7 +67,10 @@ export const dropping = (...keys: string[]): Fallback[] =>
   }));
 
 // POSTs a JSON body. When the API answers 400 (or 422) and names something a fallback
-// covers, applies that fallback (once) and tries again.
+// covers, applies that fallback (once) and tries again. That changes `body`
+// itself, so whoever sends it again with more in it doesn't start over. Requests
+// after the first go without fallbacks: their errors can be about something else
+// with the same name, and thinking must not change halfway through a turn.
 export async function postJson(
   providerName: string,
   url: string,
@@ -64,11 +78,10 @@ export async function postJson(
   body: Record<string, any>,
   { signal, fallbacks = [] }: { signal?: AbortSignal; fallbacks?: Fallback[] } = {}
 ): Promise<Response> {
-  const payload = structuredClone(body);
   const unused = [...fallbacks];
 
   while (true) {
-    const before = JSON.stringify(payload);
+    const before = JSON.stringify(body);
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...headers },
@@ -82,8 +95,8 @@ export async function postJson(
     while ((res.status === 400 || res.status === 422) && !changed) {
       const i = unused.findIndex((f) => f.match.test(error));
       if (i < 0) break;
-      unused.splice(i, 1)[0].apply(payload);
-      changed = JSON.stringify(payload) !== before;
+      unused.splice(i, 1)[0].apply(body);
+      changed = JSON.stringify(body) !== before;
     }
     if (!changed) throw new Error(`${providerName} error: ${res.status}${error ? ` ${error}` : ""}`);
   }

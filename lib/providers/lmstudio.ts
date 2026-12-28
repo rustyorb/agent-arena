@@ -33,6 +33,6 @@ export const lmstudio: AIProvider = {
   },
 
   async *chat(config: ChatConfig): AsyncGenerator<ChatEvent> {
-    yield* streamCompletions(this.name, this.baseUrl, {}, config, compatEffort(config));
+    yield* streamCompletions(this.name, this.baseUrl, {}, config, compatEffort(config), { dropsTools: true });
   },
 };

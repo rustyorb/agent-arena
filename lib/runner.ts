@@ -7,7 +7,7 @@ import { runJudge } from "@/lib/judge";
 import { rewind } from "@/lib/messages";
 import { OUTSIDERS } from "@/lib/outsiders";
 import { DIRECTORY, providerName } from "@/lib/providers/directory";
-import type { LiveTurn, RunCommand, RunEvent, RunState, RunStatus } from "@/lib/run-state";
+import { advance, type LiveTurn, type RunCommand, type RunEvent, type RunState, type RunStatus } from "@/lib/run-state";
 import { runTurn, TurnRefused } from "@/lib/turn";
 
 type Keys = Record<string, string>;
@@ -348,10 +348,10 @@ async function turn(id: string, run: Run, signal: AbortSignal) {
     });
     for await (const event of events) {
       if (event.type === "persona") {
-        d.live = { personaId: event.data.id, content: "", thinking: "", startedAt: new Date().toISOString() };
+        d.live = { personaId: event.data.id, content: "", thinking: "", lookups: [], startedAt: new Date().toISOString() };
         emit(id, { type: "state", data: await stateOf(id) });
-      } else if (event.type === "thinking" || event.type === "content") {
-        d.live![event.type] += event.data;
+      } else if (event.type !== "done") {
+        d.live = advance(d.live!, event);
         emit(id, event);
       } else {
         const { personaId, content, message } = event.data;

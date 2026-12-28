@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { readsFolders } from '@/lib/providers/directory'
 import { prisma } from '@/lib/db'
+import { lookupFields } from '@/lib/lookups'
 import { toEffort } from '@/lib/providers/types'
 
 // GET /api/personas - List all personas
@@ -35,6 +36,7 @@ export async function POST(request: Request) {
         provider: body.provider,
         model: body.model,
         folder: readsFolders(body.provider) ? body.folder || null : null,
+        ...lookupFields(body),
       },
     })
 

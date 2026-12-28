@@ -66,7 +66,12 @@ export function createCompatProvider(id: string, name: string, baseUrl: string, 
       if (requiresKey && !apiKey) throw new Error(`${name} needs an API key. Add it in Settings.`);
       const known = await facts(config.model, apiKey);
       const effort = compatEffort(config, known.efforts);
-      yield* streamCompletions(name, root, authHeaders(apiKey), config, id === "gemini" ? googleThinking(config.model, effort) : effort, {
+      const extra = {
+        ...(id === "gemini" ? googleThinking(config.model, effort) : effort),
+        // With tools it wants all of its earlier thinking back, and nobody keeps that
+        ...(id === "deepseek" && config.toolbox && { thinking: { type: "disabled" } }),
+      };
+      yield* streamCompletions(name, root, authHeaders(apiKey), config, extra, {
         facts: known,
         fallbacks: id === "gemini" ? googleFallbacks(effort) : [],
       });

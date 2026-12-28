@@ -3,11 +3,14 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, MoreHorizontal } from 'lucide-react'
 import { Face, seatClass } from '@/components/chat/face'
+import { Lookups, SourceRow, withLinks } from '@/components/chat/sources'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { looksLikeAsciiArt } from '@/lib/ascii-art'
 import { dollars } from '@/lib/pricing'
 import { HUMAN_ID, NARRATOR_ID } from '@/lib/outsiders'
+import type { Lookup, Source } from '@/lib/providers/types'
+import { readList } from '@/lib/sources'
 import type { ArenaMessage, CastMember } from '@/lib/use-arena'
 import { cn } from '@/lib/utils'
 
@@ -17,6 +20,8 @@ export interface ThreadItem extends Pick<ArenaMessage, 'id' | 'personaId' | 'per
   inputTokens?: number | null
   cachedTokens?: number | null
   outputTokens?: number | null
+  sources?: string | null
+  lookups?: string | null
 }
 
 // "anthropic/claude-opus-5-5" and "org/some-model" both read as their last part
@@ -46,11 +51,10 @@ export const startTime = (iso: string, weekday: 'long' | 'short') => {
 
 // Members calling each other by name is what makes this read as a group, so
 // the first time a message names someone, the name takes their colour.
-function withNames(text: string, cast: CastMember[], speakerId: string): ReactNode {
+function withNames(text: string, cast: CastMember[], speakerId: string, seen = new Set<string>()): ReactNode {
   const others = cast.filter((p) => p.id !== speakerId && p.name.trim())
   if (others.length === 0) return text
   const escaped = others.map((p) => p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  const seen = new Set<string>()
   return text.split(new RegExp(`(?<![\\p{L}\\p{N}])(${escaped.join('|')})(?![\\p{L}\\p{N}])`, 'u')).map((part, i) => {
     const seat = i % 2 ? cast.findIndex((p) => p.name === part) : -1
     if (seat < 0 || seen.has(part)) return <Fragment key={i}>{part}</Fragment>
@@ -239,6 +243,8 @@ export function Thread({ items, cast, avatars, thoughts, tools, children }: {
 
             const seat = cast.findIndex((p) => p.id === item.personaId)
             const lane = Boolean(item.thinking) && thoughts.shown(item.personaId)
+            const sources = readList<Source>(item.sources)
+            const named = new Set<string>()
             return (
               <Fragment key={item.id}>
                 {day}
@@ -252,7 +258,13 @@ export function Thread({ items, cast, avatars, thoughts, tools, children }: {
                         <span className="truncate text-xs text-muted-foreground">{shortModel(item.model)}</span>
                       </div>
                     )}
-                    {editor || <Body item={item}>{withNames(item.content, cast, item.personaId)}</Body>}
+                    {editor || (
+                      <Body item={item}>
+                        {withLinks(item.content, sources, item.typing, (plain) => withNames(plain, cast, item.personaId, named))}
+                      </Body>
+                    )}
+                    {!item.typing && <SourceRow sources={sources} />}
+                    <Lookups lookups={readList<Lookup>(item.lookups)} typing={item.typing} />
                     {(!item.typing || item.thinking) && (
                       <div className="mt-0.5 flex items-baseline justify-between gap-4 text-[11px] text-muted-foreground">
                         {item.thinking ? (

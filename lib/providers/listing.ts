@@ -8,6 +8,7 @@ export interface ModelFacts {
   reasons?: boolean; // can think, so its reply needs room for that
   efforts?: string[]; // the levels it takes, unless it only thinks when asked
   maxOutput?: number; // most it will write in one go
+  tools?: boolean; // can use them, where the list says
 }
 
 // Some quote per token, some per million
@@ -34,6 +35,7 @@ export function factsOf(m: any): ModelFacts {
     efforts: Array.isArray(efforts) && m.reasoning?.default_enabled !== false ? efforts : undefined,
     // OpenRouter only uses servers that can write as much as was asked for
     maxOutput: m.top_provider?.max_completion_tokens ?? undefined,
+    tools: Array.isArray(m.supported_parameters) ? m.supported_parameters.includes("tools") : m.model_spec?.capabilities?.supportsFunctionCalling,
   };
   // Hugging Face passes requests on to whichever of these is up, so count on
   // the smallest and the dearest

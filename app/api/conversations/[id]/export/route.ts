@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import type { Lookup, Source } from "@/lib/providers/types";
+import { readList, siteOf } from "@/lib/sources";
+
+const sourceLines = (saved: string | null) => {
+  const sources = readList<Source>(saved);
+  if (!sources.length) return [];
+  return ["Sources:", "", ...sources.map((s, i) => `${i + 1}. [${(s.title || siteOf(s.url)).replace(/[[\]\s]+/g, " ").trim()}](<${s.url}>)`), ""];
+};
 
 export async function GET(
   request: NextRequest,
@@ -38,6 +46,7 @@ export async function GET(
         "",
         msg.content,
         "",
+        ...sourceLines(msg.sources),
         "---"
       );
     }
@@ -53,7 +62,8 @@ export async function GET(
   }
 
   // Default: JSON format
-  const json = JSON.stringify(conversation, null, 2);
+  const messages = conversation.messages.map((m) => ({ ...m, sources: readList<Source>(m.sources), lookups: readList<Lookup>(m.lookups) }));
+  const json = JSON.stringify({ ...conversation, messages }, null, 2);
 
   return new NextResponse(json, {
     headers: {

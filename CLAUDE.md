@@ -46,6 +46,19 @@ Each file exports an object implementing the `AIProvider` interface (`types.ts`)
 - Local base URLs default to `192.168.0.177` (LM Studio on port `6969`), overridable with `LMSTUDIO_URL`, `OLLAMA_URL`, `OPENCLAW_URL`
 - `resolveProvider(id, baseUrl?)` in `index.ts` is how everything gets a provider
 
+### Looking things up (`lib/lookups.ts`)
+
+A persona can search the web (`Persona.webSearch`) and use MCP servers (`Persona.mcpServers`, names) before it speaks. `meansFor()` works out what it gets this turn, and what it's told about it.
+
+- **Web search** is the vendor's own for providers marked `search: "own"` in `directory.ts` (X.AI: web only). Everyone else gets a `web_search` tool that our server runs against `SEARXNG_URL` (`lib/web-search.ts`). Google's own search is left out on purpose: its terms don't allow showing the results to other models
+- **MCP** (`lib/mcp.ts`): servers come from `mcp.json`, or the file `ARENA_MCP` names. Personas pick them by name, and **a command or address from the page must never be used**. Only tools marked `readOnlyHint` are offered, or exactly those in the entry's `allow`. Connections are shared, on `globalThis`, and close after five idle minutes. On Windows the whole process tree has to be killed
+- **The loop** is in each provider file, because every API words it differently. `Toolbox` in `lib/tools.ts` runs the calls and keeps the limits: 8 requests, 20 calls, and a share of the context for results. The last request forbids tools
+- `postJson()` changes the body it's given, so a fallback is learned once per turn. **Requests after the first get no fallbacks**: thinking must not change halfway through a turn, and echoed blocks have to go back exactly as they came
+- Providers yield `source` (with `seen` for pages only looked at), `lookup`, and `aside`: the text so far was talk on the way to a lookup, so it moves to the thinking. `advance()` in `run-state.ts` applies these on both sides
+- **Sources** (`lib/sources.ts`): whatever way a vendor links, `Pages.tidy()` turns it into `[n]`, numbered per message. Links to pages nobody looked up stay, and the thread marks them unverified. Others hear a message through `asHeard()`, with a fixed `(Sources: ...)` line without addresses; the speaker gets its own words back through `asSaid()`, without the numbers. Use these two wherever a message goes into a prompt
+- Small local models only look when the last line of the prompt orders them to, so they get `Means.nudge` every turn. Their tool names go without the server's, because Ollama silently drops a call whose name is off
+- Claude Code and Codex connect to the servers themselves (`lib/agents/mcp.ts`). Keys reach them as `ARENA_MCP_n` variables, never in a file. Grok CLI and Gemini CLI get neither search nor servers
+
 ### Agent personas (`lib/agents/`)
 
 Claude Code, Codex, Grok and Gemini CLI as personas, on the logins of the computer the server runs on.
@@ -79,7 +92,7 @@ A chat runs on the server with one loop per chat. Pages only watch and send comm
 - **`lib/judge.ts`**: `runJudge()` is one judging round. The runner calls it once everybody has had another turn
 - **`lib/orchestrator/turn-manager.ts`**: decides who speaks next per mode (free/debate/interview/round-robin) and builds the prompt
 - **How much history they see:** all of it, unless it outgrows the model. `contextWindow()` in `knobs.ts` has the sizes; local and custom servers use the Prompt Lab's `localContext`. The oldest messages are then dropped a quarter-window at a time (one per turn would break caching), and the speaker is reminded of their opening
-- **Money:** providers yield a `usage` event, `lib/pricing.ts` turns it into dollars, and it's stored on the message. An unknown price is `null`, never 0. `Conversation.budgetUsd` (default 5, 0 = none) is checked before each turn, so it can overshoot by one reply at most. Prices were copied from vendor pages; update them there
+- **Money:** providers yield a `usage` event, `lib/pricing.ts` turns it into dollars, and it's stored on the message. An unknown price is `null`, never 0. `Conversation.budgetUsd` (default 5, 0 = none) is checked before each turn, so it can overshoot by one reply at most, or by one turn's worth of requests when they look things up. Vendor searches are billed on top (`usage.searches`). Prices were copied from vendor pages; update them there
 - **Outsiders** (`lib/outsiders.ts`) are voices that aren't members: `human` and `narrator`. The narrator shows up in prompts as `[Scene: ...]`
 - `Conversation.direction` is a standing note to everyone. It rides with the turn instruction, like whispers
 - `Message.thinking` is stored but never put in anybody's prompt, not even the thinker's
@@ -102,6 +115,7 @@ Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena
 | `/api/personas` | GET, POST | List/create personas |
 | `/api/personas/[id]` | GET, PUT, DELETE | Single persona CRUD |
 | `/api/models` | GET | Fetch available models from all providers |
+| `/api/lookups` | GET | What personas can look things up with: names of the MCP servers, and whether there's a search server |
 | `/api/validate/[provider]` | POST | Test provider connection. Body: `{key?, apiUrl?}` → `{valid, modelCount, models}` — the settings page caches `models` to localStorage `models-<provider>` |
 
 ### Pages (`app/`)
@@ -130,6 +144,8 @@ The app is a group chat. `components/app-frame.tsx` puts every page in a messeng
 - `components/chat/group-chat.tsx`: the live chat's header and message box
 - `components/chat/transport.tsx`: start, pause, stop, one turn, and how they run
 - `components/chat/members.tsx`: members panel. Whispering happens here, per member
+- `components/chat/sources.tsx`: citations, the sources row, and what they looked up
+- `components/lookup-settings.tsx`: the persona page's web search switch and MCP picks, with the warning about using both
 - `components/chat/face.tsx`: avatars
 - `components/chat-stats.tsx`: the Statistics dialog
 
