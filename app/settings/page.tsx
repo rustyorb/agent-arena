@@ -65,7 +65,7 @@ export default function SettingsPage() {
   const [showKeys, setShowKeys] = useState<Record<string, boolean>>({});
   const [newName, setNewName] = useState("");
   const [newUrl, setNewUrl] = useState("");
-  const [opened, setOpened] = useState<string[]>([]); // cards opened from the "add" list
+  const [opened, setOpened] = useState<string[]>([]); // cards that stay, whatever is typed in them
   const [search, setSearch] = useState("");
   const [conductor, setConductor] = useState<ConductorSettings>(DEFAULT_CONDUCTOR);
   const { toast } = useToast();
@@ -112,17 +112,47 @@ export default function SettingsPage() {
     checkLocalProviders(urls);
   }, []);
 
-  const saveConductor = () => {
+  const keepOpen = (id: string) => setOpened((prev) => (prev.includes(id) ? prev : [...prev, id]));
+
+  // Chats under way hold the settings they were started with. Returns whether
+  // all of them took the new ones.
+  const updateChats = async (settings: ConductorSettings) => {
+    try {
+      const runs: Array<{ conversationId: string }> = await (await fetch("/api/runs")).json();
+      const answers = await Promise.all(
+        runs.map((run) =>
+          fetch(`/api/conversations/${run.conversationId}/run`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "set", conductor: settings }),
+          })
+        )
+      );
+      return answers.every((res) => res.ok);
+    } catch {
+      return false;
+    }
+  };
+
+  const saveConductor = async () => {
     const resolved = resolveConductor(conductor);
     setConductor(resolved);
     localStorage.setItem("agent-arena-conductor", JSON.stringify(resolved));
-    toast({ title: "Saved", description: "Prompt Lab settings apply to every new turn." });
+    toast(
+      (await updateChats(resolved))
+        ? { title: "Saved", description: "Prompt Lab settings apply to every new turn." }
+        : { title: "Saved, but not everywhere", description: "Chats already running keep the old settings until you pause and resume them.", variant: "destructive" }
+    );
   };
 
-  const resetConductor = () => {
+  const resetConductor = async () => {
     setConductor(DEFAULT_CONDUCTOR);
     localStorage.removeItem("agent-arena-conductor");
-    toast({ title: "Reset", description: "Prompt Lab restored to defaults." });
+    toast(
+      (await updateChats(DEFAULT_CONDUCTOR))
+        ? { title: "Reset", description: "Prompt Lab restored to defaults." }
+        : { title: "Reset, but not everywhere", description: "Chats already running keep the old settings until you pause and resume them.", variant: "destructive" }
+    );
   };
 
   const checkLocalProviders = async (urls: Record<string, string>) => {
@@ -155,6 +185,7 @@ export default function SettingsPage() {
     const provider = providers.find((p) => p.id === providerId);
     if (!provider) return;
 
+    keepOpen(providerId);
     setProviders((prev) =>
       prev.map((p) => (p.id === providerId ? { ...p, status: "testing" } : p))
     );
@@ -203,6 +234,7 @@ export default function SettingsPage() {
   };
 
   const updateKey = (providerId: string, key: string) => {
+    keepOpen(providerId);
     setProviders((prev) =>
       prev.map((p) =>
         p.id === providerId ? { ...p, key, status: "unconfigured" as ProviderStatus } : p
@@ -211,6 +243,7 @@ export default function SettingsPage() {
   };
 
   const updateUrl = (providerId: string, url: string) => {
+    keepOpen(providerId);
     setProviders((prev) =>
       prev.map((p) =>
         p.id === providerId ? { ...p, url, status: "unconfigured" as ProviderStatus } : p
@@ -401,7 +434,7 @@ export default function SettingsPage() {
               <button
                 key={p.id}
                 type="button"
-                onClick={() => setOpened((prev) => [...prev, p.id])}
+                onClick={() => keepOpen(p.id)}
                 className="rounded-full border px-3.5 py-1.5 text-sm hover:border-input hover:bg-accent"
               >
                 {p.name}

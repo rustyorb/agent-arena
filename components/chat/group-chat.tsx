@@ -6,7 +6,7 @@ import { ChevronLeft, MoreVertical, SendHorizontal, Users, Volume2 } from 'lucid
 import { ChatStats } from '@/components/chat-stats'
 import { Face, Faces } from '@/components/chat/face'
 import { Members } from '@/components/chat/members'
-import { Marker, MessageTools, ThoughtLanes, Thread, ThreadItem } from '@/components/chat/thread'
+import { Marker, MessageTools, startTime, ThoughtLanes, Thread, ThreadItem } from '@/components/chat/thread'
 import { Transport } from '@/components/chat/transport'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
@@ -94,7 +94,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
           )}
           {!arena.connected && <Marker>Lost the server. Trying to reconnect.</Marker>}
           {run?.note && <Marker>{run.note}</Marker>}
-          {run?.status === 'scheduled' && run.startAt && <Marker>They start {new Date(run.startAt).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' })}{run.daily ? ', and every day at that time' : ''}.</Marker>}
+          {run?.status === 'scheduled' && run.startAt && <Marker>They start {startTime(run.startAt, 'long')}{run.daily ? ', and every day at that time' : ''}.</Marker>}
         </Thread>
 
         <Composer arena={arena} />
@@ -105,7 +105,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
       <Dialog open={stats} onOpenChange={setStats}>
         <DialogContent className="max-h-[85vh] overflow-y-auto">
           <DialogHeader><DialogTitle>Statistics</DialogTitle></DialogHeader>
-          <ChatStats messages={messages} />
+          <ChatStats messages={messages} cast={cast.map((p) => p.id)} />
         </DialogContent>
       </Dialog>
     </div>

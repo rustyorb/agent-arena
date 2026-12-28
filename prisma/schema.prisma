@@ -68,12 +68,14 @@ model Run {
   delay          Float        @default(2) // seconds between turns
   turnsLeft      Int? // null = until told otherwise
   turnsPerRun    Int? // what turnsLeft goes back to for a daily run
+  returnTo       String? // set while taking a single turn: the status to go back to after it
   startAt        DateTime?
   daily          Boolean      @default(false)
   whispers       String       @default("{}") // JSON, note by persona id
   nextSpeakerId  String?
   conductor      String       @default("{}") // JSON, Prompt Lab settings
   apiUrls        String       @default("{}") // JSON
+  keyed          String       @default("[]") // JSON, ids of the providers it was started with a key for
   heartbeat      DateTime?
 }
 
@@ -84,6 +86,8 @@ model AgentSession {
   personaId      String
   sessionId      String
   lastMessageId  String // its latest message; if that changes, the session is stale
+  heardId        String       @default("") // the last message it was told about before that
+  brief          String       @default("") // hash of its instructions, which a session never re-reads
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@id([conversationId, personaId])

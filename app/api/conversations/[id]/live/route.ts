@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { prisma } from "@/lib/db";
 import type { RunEvent } from "@/lib/run-state";
 import { stateOf, subscribe } from "@/lib/runner";
 
@@ -7,6 +8,8 @@ import { stateOf, subscribe } from "@/lib/runner";
 // state, including whatever the current speaker has said so far.
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  // A 404 stops the browser from reconnecting forever
+  if (!(await prisma.conversation.count({ where: { id } }))) return new Response("Conversation not found", { status: 404 });
   const encoder = new TextEncoder();
   let close = () => {};
 

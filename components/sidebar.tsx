@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { Moon, Settings, SquarePen, Sun, Trash2, Users } from 'lucide-react'
 import { Faces } from '@/components/chat/face'
+import { startTime } from '@/components/chat/thread'
 import { useToast } from '@/hooks/use-toast'
 import { useTheme } from '@/lib/theme-context'
 import { HUMAN_ID, NARRATOR_ID } from '@/lib/outsiders'
@@ -49,8 +50,9 @@ export function Sidebar({ className }: { className?: string }) {
       setAvatars(Object.fromEntries(people.map((x) => [x.id, x.avatar])))
       // Chats that lost their keys when the server restarted can go on now
       const apiKeys = JSON.parse(localStorage.getItem('agent-arena-keys') || '{}')
+      const apiUrls = JSON.parse(localStorage.getItem('agent-arena-urls') || '{}')
       if (list.some((x) => x.run?.status === 'waiting') && Object.values(apiKeys).some(Boolean)) {
-        await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiKeys }) })
+        await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiKeys, apiUrls }) })
       }
     } catch {
       setChats((prev) => prev ?? [])
@@ -111,18 +113,18 @@ export function Sidebar({ className }: { className?: string }) {
                     {['running', 'pausing'].includes(c.run?.status ?? '') && (
                       <span className="h-2 w-2 shrink-0 self-center rounded-full bg-[#5fbf7f]" title="Talking now" />
                     )}
-                    <time className="ml-auto shrink-0 text-xs text-muted-foreground group-focus-within:invisible group-hover:invisible">
+                    <time className="ml-auto shrink-0 text-xs text-muted-foreground">
                       {when(lastActive(c))}
                     </time>
                   </span>
-                  <span className="block truncate text-sm text-muted-foreground">
-                    {c.run?.status === 'scheduled' && c.run.startAt ? `Starts ${new Date(c.run.startAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : last ? `${last.personaId === NARRATOR_ID ? '' : last.personaId === HUMAN_ID ? 'You: ' : `${last.personaName}: `}${last.content.replace(/\*\*/g, '')}` : c.topic}
+                  <span className="block truncate text-sm text-muted-foreground group-focus-within:pr-7 group-hover:pr-7 [@media(hover:none)]:pr-7">
+                    {c.run?.status === 'scheduled' && c.run.startAt ? `Starts ${startTime(c.run.startAt, 'short')}` : last ? `${last.personaId === NARRATOR_ID ? '' : last.personaId === HUMAN_ID ? 'You: ' : `${last.personaName}: `}${last.content.replace(/\*\*/g, '')}` : c.topic}
                   </span>
                 </span>
               </Link>
               <button
                 type="button" onClick={() => remove(c)} aria-label={`Delete ${c.title}`}
-                className="absolute right-2 top-2 rounded-md p-1 text-muted-foreground opacity-0 hover:text-destructive focus:opacity-100 group-hover:opacity-100"
+                className="absolute bottom-1.5 right-1.5 rounded-md p-1.5 text-muted-foreground opacity-0 hover:text-destructive focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
               >
                 <Trash2 className="h-4 w-4" />
               </button>

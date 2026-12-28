@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ArrowLeft, Save, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { Face } from '@/components/chat/face'
-import { DIRECTORY, isAgent, providerName } from '@/lib/providers/directory'
+import { DIRECTORY, providerName, readsFolders } from '@/lib/providers/directory'
 import { honorsTemperature } from '@/lib/providers/knobs'
 import { Effort, EFFORTS } from '@/lib/providers/types'
 import { useToast } from '@/hooks/use-toast'
@@ -469,7 +469,7 @@ export default function PersonaEditorPage() {
                 </div>
               </div>
 
-              {isAgent(form.provider) && (
+              {readsFolders(form.provider) && (
                 <div className="space-y-2">
                   <Label htmlFor="folder">Can read</Label>
                   <select

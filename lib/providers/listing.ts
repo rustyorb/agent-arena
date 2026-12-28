@@ -5,6 +5,9 @@ import type { Price } from "../pricing";
 export interface ModelFacts {
   price?: Price;
   context?: number;
+  reasons?: boolean; // can think, so its reply needs room for that
+  efforts?: string[]; // the levels it takes, unless it only thinks when asked
+  maxOutput?: number; // most it will write in one go
 }
 
 // Some quote per token, some per million
@@ -14,6 +17,9 @@ const perMillion = (value: unknown): number | undefined => {
   return n < 0.001 ? n * 1e6 : n;
 };
 
+// NanoGPT quotes its cache prices per thousand, and says so in the name
+const perThousand = (value: unknown) => (typeof value === "number" ? value * 1000 : undefined);
+
 const first = (...values: unknown[]) => {
   for (const v of values) {
     const n = perMillion(v);
@@ -22,16 +28,39 @@ const first = (...values: unknown[]) => {
 };
 
 export function factsOf(m: any): ModelFacts {
+  const efforts = m.reasoning_efforts ?? m.reasoning?.supported_efforts ?? m.model_spec?.capabilities?.reasoningEffortOptions;
+  const thinking: ModelFacts = {
+    reasons: Boolean(m.reasoning || m.supports_reasoning || m.capabilities?.reasoning || m.model_spec?.capabilities?.supportsReasoning || m.features?.includes?.("reasoning")) || undefined,
+    efforts: Array.isArray(efforts) && m.reasoning?.default_enabled !== false ? efforts : undefined,
+    // OpenRouter only uses servers that can write as much as was asked for
+    maxOutput: m.top_provider?.max_completion_tokens ?? undefined,
+  };
+  // Hugging Face passes requests on to whichever of these is up, so count on
+  // the smallest and the dearest
+  if (Array.isArray(m.providers)) return { ...thinking, ...worstOf(m.providers.filter((p: any) => p.status === "live").map(factsOf)) };
+
   const p = m.model_spec?.pricing ?? m.metadata?.pricing ?? (Array.isArray(m.pricing) ? m.pricing[0] : m.pricing) ?? {};
   const input = first(p.input?.usd, p.prompt?.price_per_m_decimal, p.input_tokens, p.prompt, p.input, p.input_price, m.input_price);
   const output = first(p.output?.usd, p.completion?.price_per_m_decimal, p.output_tokens, p.completion, p.output, p.output_price, m.output_price);
-  const cached = first(p.cache_input?.usd, p.input_cache_read?.price_per_m_decimal, p.cache_read_tokens, p.input_cache_read, p.cached_input, p.cached_price, m.cached_price);
+  const cached = perThousand(p.cacheReadInputPer1kTokens) ?? first(p.cache_input?.usd, p.input_cache_read?.price_per_m_decimal, p.cache_read_tokens, p.input_cache_read, p.cached_input, p.cached_price, m.cached_price);
+  const write = perThousand(p.cacheWriteInputPer1kTokens) ?? first(p.input_cache_write);
   const context =
-    m.context_length ?? m.metadata?.context_length ?? m.context_window ?? m.max_model_len ?? m.info?.contextLength ?? m.model_spec?.availableContextTokens;
+    m.context_length ?? m.metadata?.context_length ?? m.context_window ?? m.max_model_len ?? m.info?.contextLength ?? m.model_spec?.availableContextTokens ?? m.context_size ?? m.max_context_length;
 
   return {
-    price: input !== undefined && output !== undefined ? { input, output, cached: cached ?? input, write: input } : undefined,
+    ...thinking,
+    price: input !== undefined && output !== undefined ? { input, output, cached: cached ?? input, write: write ?? input } : undefined,
     context: typeof context === "number" && context > 0 ? context : undefined,
+  };
+}
+
+function worstOf(all: ModelFacts[]): ModelFacts {
+  const prices = all.flatMap((f) => f.price ?? []);
+  const contexts = all.flatMap((f) => f.context ?? []);
+  const top = (key: "input" | "output" | "cached" | "write") => Math.max(...prices.map((p) => p[key]));
+  return {
+    price: prices.length ? { input: top("input"), output: top("output"), cached: top("cached"), write: top("write") } : undefined,
+    context: contexts.length ? Math.min(...contexts) : undefined,
   };
 }
 

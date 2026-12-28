@@ -51,9 +51,9 @@ Claude Code, Codex, Grok and Gemini CLI as personas, on the logins of the comput
 
 - **Always through the vendor's program.** Never read the login it stores or call an API with it. `process.ts` strips every vendor variable from its environment, so a stray API key can't take over the billing
 - `index.ts` has one entry per program: its flags, and how to read its output. Free text goes through stdin or a file, never an argument, because `.cmd` programs run through `cmd.exe`
-- **No tools unless the persona has a folder.** Codex's sandbox stops writes but not reads, so without a folder its shell is switched off. Its Windows sandbox has to be named or every command is refused
+- **No tools unless the persona has a folder, and only Claude Code and Gemini CLI can have one** (`folders` in `directory.ts`). Codex and Grok can read the whole computer once they have file tools: Codex refuses to be confined on Windows, Grok's confinement is Linux and macOS only. Claude Code is kept in by `blockReadsOutsideWorkingDirectories`, and `--setting-sources ""` keeps the user's own permission rules out
 - Folders come from `ARENA_FOLDERS` in `.env` and personas pick one by name. The app answers to the whole network, so a path from the page must never be read
-- `AgentSession` remembers each agent's session per chat, so a turn only sends what it missed. It counts as stale when the agent's last message in the chat isn't the one it remembers, and then the whole transcript is sent
+- `AgentSession` remembers each agent's session per chat, so a turn only sends what it missed: everything after `heardId` that isn't its own. A session is dropped, and the whole transcript sent, when the agent's last message isn't the one it remembers or when `brief`, a hash of its instructions, has changed. The row is deleted before a turn and written after it, because a stopped turn stays in the program's own record
 - They run in `~/.agent-arena/<chat>_<persona>/`, outside any repo, so no CLAUDE.md leaks into the persona
 
 ### Runs: the server drives (`lib/runner.ts`)
@@ -62,13 +62,15 @@ A chat runs on the server with one loop per chat. Pages only watch and send comm
 
 - **Watching:** `GET /api/conversations/[id]/live` streams `RunEvent`s, starting with the full state including the turn in progress. **Steering:** `POST .../run` takes a `RunCommand`. Both shapes are in `lib/run-state.ts`
 - **Pause** lets the speaker finish. **Stop** aborts mid-word, and an unfinished turn isn't saved
-- The `Run` row holds everything needed to go on after a restart, **except API keys, which stay in memory**. `instrumentation.ts` starts a check every 10 seconds that picks up runs whose heartbeat stopped, and starts scheduled ones. A run missing a key takes it from `<PROVIDER>_API_KEY` or waits; the sidebar offers the browser's keys to waiting runs
+- The `Run` row holds everything needed to go on after a restart, **except API keys, which stay in memory**, each tied to the address it came with: a key is never sent anywhere else. `instrumentation.ts` starts a check every 10 seconds that picks up runs whose heartbeat stopped, and starts scheduled ones. A run missing a key takes it from `<PROVIDER>_API_KEY` or waits; the sidebar offers the browser's keys to waiting runs
 - Drivers live on `globalThis`, because Next bundles each route on its own
-- Passing errors (429, 5xx, network) are retried after 5, 20 and 60 seconds. Anything else pauses the chat with the reason in `Run.note`
+- Passing errors (429, 5xx, network) are retried after 5, 20 and 60 seconds. Anything else pauses the chat with the reason in `Run.note`, or for a daily run, waits for tomorrow
+- `Run.returnTo` is set while taking a single turn (One turn, redo) and says which status to go back to
+- Whatever talks outside the loop has to `claim()` the chat and `release()` it
 - After changing a chat outside the runner, call `chatChanged(id)` so open pages reload it
 - **Everything can change while they talk.** A turn reads the chat and its personas fresh, so edits count from the next one. `lib/messages.ts` changes what was said (add, edit, delete, rewind) and resets agent sessions, which remember the old version. Cast and topic changes are announced by the narrator, so the others notice
 - `/api/chat` still takes a single turn, for scripts. It refuses while the runner is busy
-- `proxy.ts` refuses API writes coming from other websites, since the API has no login and can spend money
+- `proxy.ts` refuses API calls coming from other websites, or made to a host name that could belong to one (`ARENA_HOSTS` adds names), since the API has no login and can spend money
 
 ### Turns
 

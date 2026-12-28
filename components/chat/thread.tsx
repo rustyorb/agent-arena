@@ -36,6 +36,14 @@ const dayName = (iso: string) => {
   return new Date(iso).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })
 }
 
+// When a scheduled chat starts. Past this week a weekday alone would be misread
+export const startTime = (iso: string, weekday: 'long' | 'short') => {
+  const days = Math.round((new Date(iso).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5)
+  return new Date(iso).toLocaleString([], {
+    weekday, ...(days > 6 && { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit',
+  })
+}
+
 // Members calling each other by name is what makes this read as a group, so
 // the first time a message names someone, the name takes their colour.
 function withNames(text: string, cast: CastMember[], speakerId: string): ReactNode {
@@ -144,20 +152,28 @@ export function Thread({ items, cast, avatars, thoughts, tools, children }: {
   children?: ReactNode // shown after the last message
 }) {
   const scroller = useRef<HTMLDivElement>(null)
+  const thread = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
+  const lastTop = useRef(0)
   const [away, setAway] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
 
-  // Follow new text only while the reader is already at the bottom
-  const last = items.at(-1)
+  // Follow whatever is added, messages and notices alike, but only while the
+  // reader is already at the bottom
   useEffect(() => {
-    const el = scroller.current
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight
-  }, [items.length, last?.content.length, last?.thinking?.length, last?.typing])
+    const el = scroller.current!
+    const observer = new ResizeObserver(() => { if (atBottom.current) el.scrollTop = el.scrollHeight })
+    observer.observe(thread.current!)
+    return () => observer.disconnect()
+  }, [])
 
   const onScroll = () => {
     const el = scroller.current!
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+    // Only moving up counts as leaving. Text that has just come in also puts
+    // the end out of reach, until the observer catches up.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) atBottom.current = true
+    else if (el.scrollTop < lastTop.current) atBottom.current = false
+    lastTop.current = el.scrollTop
     setAway(!atBottom.current)
   }
   const toBottom = () => {
@@ -168,7 +184,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, children }: {
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={scroller} onScroll={onScroll} className="h-full overflow-y-auto [scrollbar-width:thin]" role="log">
-        <div className="thread mx-auto flex min-h-full max-w-5xl flex-col justify-end px-3 py-4 md:px-6">
+        <div ref={thread} className="thread mx-auto flex min-h-full max-w-5xl flex-col justify-end px-3 py-4 md:px-6">
           {items.map((item, i) => {
             const prev = items[i - 1]
             const next = items[i + 1]
@@ -229,7 +245,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, children }: {
                 <div className={cn(seatClass(seat), 'group/message flex items-end gap-2', starts ? 'mt-3' : 'mt-1')}>
                   {ends ? <Face avatar={avatars[item.personaId]} seat={seat} /> : <span className="w-9 shrink-0" />}
                   <div className={cn('turn min-w-0 max-w-[82%] md:max-w-[74%]', lane && 'has-lane')}>
-                  <div className={cn('bubble rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed', ends && 'rounded-bl-md')}>
+                  <div className={cn('bubble min-w-0 max-w-full rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed', ends && 'rounded-bl-md')}>
                     {starts && (
                       <div className="flex items-baseline gap-2">
                         <span className="who font-semibold">{item.personaName}</span>

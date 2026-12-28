@@ -1,6 +1,8 @@
 // OpenAI-style Chat Completions, spoken by OpenRouter, LM Studio and every
 // custom provider.
-import { dropping, postJson, readJsonStream, withInstruction } from "./http";
+import type { Usage } from "../pricing";
+import { dropping, Fallback, postJson, readJsonStream, replyBudget, withInstruction } from "./http";
+import type { ModelFacts } from "./listing";
 import { ChatConfig, ChatEvent } from "./types";
 
 export async function* streamCompletions(
@@ -8,8 +10,10 @@ export async function* streamCompletions(
   baseUrl: string,
   headers: Record<string, string>,
   config: ChatConfig,
-  extra: Record<string, unknown> = {}
+  extra: Record<string, unknown> = {},
+  { facts = {}, fallbacks = [] }: { facts?: ModelFacts; fallbacks?: Fallback[] } = {}
 ): AsyncGenerator<ChatEvent> {
+  const budget = replyBudget({ ...config, reasons: facts.reasons }, config.contextTokens ?? facts.context);
   const res = await postJson(
     name,
     `${baseUrl}/chat/completions`,
@@ -18,7 +22,7 @@ export async function* streamCompletions(
       model: config.model,
       messages: withInstruction(config),
       temperature: config.temperature ?? 0.7,
-      max_tokens: config.maxTokens ?? 1024,
+      max_tokens: Math.min(budget, facts.maxOutput ?? Infinity),
       ...(config.frequencyPenalty ? { frequency_penalty: config.frequencyPenalty } : {}),
       ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
       stream: true,
@@ -26,32 +30,45 @@ export async function* streamCompletions(
       ...extra,
     },
     { signal: config.signal, fallbacks: [
+        ...fallbacks,
         { match: /max_completion_tokens/i, apply: (b) => { b.max_completion_tokens = b.max_tokens; delete b.max_tokens; } },
+        // The room for thinking is more than this model may write
+        {
+          match: /max_(completion_)?tokens|maximum context/i,
+          apply: (b) => { b["max_tokens" in b ? "max_tokens" : "max_completion_tokens"] = Math.min(budget, config.maxTokens ?? 1024); },
+        },
         { match: /penalt/i, apply: (b) => { delete b.frequency_penalty; delete b.presence_penalty; } },
         ...dropping("stream_options", "reasoning_effort", "reasoning", "extra_body", "temperature"),
       ] }
   );
 
   const split = splitThoughts();
+  let usage: Usage | undefined;
   for await (const json of readJsonStream(res)) {
     if (json.error) throw new Error(`${name} error: ${json.error.message ?? json.error}`);
     if (json.usage) {
-      const { prompt_tokens = 0, completion_tokens = 0, prompt_tokens_details: d, cost } = json.usage;
-      yield {
-        type: "usage",
-        usage: {
-          input: prompt_tokens, output: completion_tokens, cached: d?.cached_tokens ?? 0,
-          cacheWrite: d?.cache_write_tokens ?? 0, cost: typeof cost === "number" ? cost : undefined,
-        },
+      // Google sends a running total with every chunk, so only the last counts
+      const { prompt_tokens = 0, completion_tokens = 0, prompt_tokens_details: d, cache_creation_input_tokens, cost } = json.usage;
+      usage = {
+        input: prompt_tokens, output: completion_tokens, cached: d?.cached_tokens ?? 0,
+        cacheWrite: d?.cache_write_tokens ?? cache_creation_input_tokens ?? 0, cost: typeof cost === "number" ? cost : undefined,
       };
     }
     const delta = json.choices?.[0]?.delta;
     // The field name depends on the server
     const thinking = delta?.reasoning_content ?? delta?.reasoning;
     if (thinking) yield { type: "thinking", text: thinking };
-    if (delta?.content) yield* split.push(delta.content);
+    if (Array.isArray(delta?.content)) {
+      // Mistral, while a model is thinking. One list can hold both kinds.
+      for (const part of delta.content) {
+        const thought = part.type === "thinking" && part.thinking?.map((t: any) => t.text ?? "").join("");
+        if (thought) yield { type: "thinking", text: thought };
+        if (part.type === "text" && part.text) yield* split.push(part.text);
+      }
+    } else if (delta?.content) yield* split.push(delta.content);
   }
   yield* split.end();
+  if (usage) yield { type: "usage", usage };
 }
 
 // Some servers leave reasoning inside the reply, wrapped in <think> or

@@ -6,6 +6,7 @@ import { seatClass } from "@/components/chat/face"
 import { Badge } from "@/components/ui/badge"
 
 interface ChatStatsProps {
+  cast: string[] // persona ids, in the order that gives them their colours
   messages: Array<{
     id: string
     personaId: string
@@ -52,7 +53,7 @@ function getWords(content: string): string[] {
   return content.toLowerCase().replace(/[^a-z0-9\s]/g, "").split(/\s+/).filter(Boolean)
 }
 
-export function ChatStats({ messages }: ChatStatsProps) {
+export function ChatStats({ messages, cast }: ChatStatsProps) {
   const stats = useMemo(() => {
     if (messages.length === 0) return null
 
@@ -157,7 +158,7 @@ export function ChatStats({ messages }: ChatStatsProps) {
         <div>
           <h4 className="text-xs font-medium text-muted-foreground mb-2">Messages each</h4>
           <div className="space-y-2">
-            {stats.personaMessageCounts.map(([personaId, { name, count }], idx) => (
+            {stats.personaMessageCounts.map(([personaId, { name, count }]) => (
               <div key={personaId}>
                 <div className="flex justify-between text-xs mb-1">
                   <span>{name}</span>
@@ -165,7 +166,7 @@ export function ChatStats({ messages }: ChatStatsProps) {
                 </div>
                 <div className="h-2 rounded-full bg-muted overflow-hidden">
                   <div
-                    className={`${seatClass(idx)} h-full rounded-full bg-[--c]`}
+                    className={`${seatClass(cast.indexOf(personaId))} h-full rounded-full bg-[--c]`}
                     style={{ width: `${(count / stats.maxMessageCount) * 100}%` }}
                   />
                 </div>

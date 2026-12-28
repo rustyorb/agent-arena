@@ -1,5 +1,6 @@
 import { streamCompletions } from "./completions";
-import { factsFor, talks } from "./listing";
+import { Fallback } from "./http";
+import { factsFor, ModelFacts, talks } from "./listing";
 import { AIProvider, ChatConfig, ChatEvent, Model } from "./types";
 
 // Any server that speaks OpenAI's Chat Completions: the hosted ones in
@@ -10,6 +11,11 @@ export function createCompatProvider(id: string, name: string, baseUrl: string, 
   // NanoGPT leaves prices out unless asked
   const listUrl = `${root}/models${id === "nanogpt" ? "?detailed=true" : ""}`;
   const authHeaders = (key?: string): Record<string, string> => (key ? { Authorization: `Bearer ${key}` } : {});
+
+  const facts = async (model: string, key?: string): Promise<ModelFacts> => {
+    const known = await factsFor(listUrl, authHeaders(key), model);
+    return THINKS_HARD[id]?.test(model) ? { ...known, reasons: true, efforts: ["low", "medium", "high"] } : known;
+  };
 
   return {
     name,
@@ -54,20 +60,46 @@ export function createCompatProvider(id: string, name: string, baseUrl: string, 
       }
     },
 
-    facts: (model, key) => factsFor(listUrl, authHeaders(key), model),
+    facts,
 
     async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<ChatEvent> {
       if (requiresKey && !apiKey) throw new Error(`${name} needs an API key. Add it in Settings.`);
-      yield* streamCompletions(name, root, authHeaders(apiKey), config, {
-        ...compatEffort(config),
-        // Google's way of asking for thought summaries
-        ...(id === "gemini" && { extra_body: { google: { thinking_config: { include_thoughts: true } } } }),
+      const known = await facts(config.model, apiKey);
+      const effort = compatEffort(config, known.efforts);
+      yield* streamCompletions(name, root, authHeaders(apiKey), config, id === "gemini" ? googleThinking(config.model, effort) : effort, {
+        facts: known,
+        fallbacks: id === "gemini" ? googleFallbacks(effort) : [],
       });
     },
   };
 }
 
-// Only asked for when someone turned it up: servers that don't know the
-// parameter may refuse the request.
-export const compatEffort = ({ effort }: ChatConfig) =>
-  effort && effort !== "low" ? { reasoning_effort: effort === "max" ? "high" : effort } : {};
+// Models that think hard when nothing is asked, on vendors whose list doesn't
+// say so. Gemini 2, the Flash-Lites and Gemma hardly think unless told to.
+const THINKS_HARD: Record<string, RegExp> = {
+  gemini: /gemini-(?!2|.*lite)/,
+  mistral: /^(mistral-large(-4|$)|zai-glm-5)/,
+};
+
+// `low` is only sent where the model is known to take levels, as the least of
+// them it has. Servers that don't know the parameter may refuse the request,
+// and it could start a model thinking that otherwise wouldn't.
+export const compatEffort = ({ effort = "low" }: ChatConfig, efforts: string[] = []): { reasoning_effort?: string } => {
+  const level = effort === "max" ? "high" : effort !== "low" ? effort : ["low", "none", "medium", "high"].find((e) => efforts.includes(e));
+  return level ? { reasoning_effort: level } : {};
+};
+
+// Google's way of asking for thought summaries. It refuses reasoning_effort
+// next to this, so the level goes in here too. Gemini 2.5 counts tokens; these
+// are the numbers Google itself turns reasoning_effort into.
+const GOOGLE_BUDGET: Record<string, number> = { medium: 8192, high: 24576 };
+
+function googleThinking(model: string, { reasoning_effort: level }: { reasoning_effort?: string }) {
+  const amount = !level ? {} : /gemini-2/.test(model) ? { thinking_budget: GOOGLE_BUDGET[level] } : { thinking_level: level };
+  return { extra_body: { google: { thinking_config: { ...amount, include_thoughts: true } } } };
+}
+
+const googleFallbacks = (effort: { reasoning_effort?: string }): Fallback[] => [
+  { match: /extra_body|thinking/i, apply: (b) => { delete b.extra_body; Object.assign(b, effort); } },
+  { match: /thinking/i, apply: (b) => { delete b.reasoning_effort; } },
+];

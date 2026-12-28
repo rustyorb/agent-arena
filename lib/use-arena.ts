@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useToast } from '@/hooks/use-toast'
 import type { ConductorSettings } from '@/lib/conductor'
 import type { LiveTurn, RunCommand, RunEvent, RunState } from '@/lib/run-state'
@@ -102,6 +102,7 @@ export function useArena(id: string) {
   const [run, setRun] = useState<RunState | null>(null)
   const [live, setLive] = useState<LiveTurn | null>(null)
   const [connected, setConnected] = useState(true)
+  const [gone, setGone] = useState(false)
   const [voiceOn, setVoiceOn] = useState(false)
 
   const fail = useCallback(
@@ -110,11 +111,19 @@ export function useArena(id: string) {
     [toast]
   )
 
+  // Loads can overlap. An answer asked for before `oldest` is out of date, and
+  // showing it would take back a message that's already on the page.
+  const loads = useRef({ asked: 0, oldest: 0 })
   const load = useCallback(async () => {
+    const mine = ++loads.current.asked
     const [chat, personas] = await Promise.all([fetch(`/api/conversations/${id}`), fetch('/api/personas')])
+    if (chat.status === 404) return setGone(true)
     if (!chat.ok) throw new Error('This conversation could not be loaded.')
-    setConversation(await chat.json())
-    setPeople(await personas.json())
+    const [loaded, everyone] = await Promise.all([chat.json(), personas.json()])
+    if (mine < loads.current.oldest) return
+    loads.current.oldest = mine
+    setConversation(loaded)
+    setPeople(everyone)
     window.dispatchEvent(new Event(CHANGED_EVENT))
   }, [id])
 
@@ -131,27 +140,75 @@ export function useArena(id: string) {
       case 'changed':
         load().catch((error) => fail('Could not refresh the conversation', error))
         break
-      case 'spoke':
-        if (voiceOn) speak(event.data.personaId, event.data.content)
+      case 'spoke': {
+        // The saved message takes the live one's place in one go, so the thread
+        // never gets shorter in between
+        const { personaId, content } = event.data
+        const message = event.data.message as unknown as ArenaMessage // its date is a string by now
+        loads.current.oldest = loads.current.asked + 1
+        setConversation((prev) =>
+          prev && !prev.messages.some((m) => m.id === message.id) ? { ...prev, messages: [...prev.messages, message] } : prev
+        )
+        setLive(null)
+        if (voiceOn) speak(personaId, content)
         break
+      }
       case 'error':
         fail('Something went wrong', new Error(event.data))
     }
   })
 
+  const show = useEffectEvent(() => {
+    load().catch((error) => fail('Could not open the conversation', error))
+  })
   const onOpen = useEffectEvent(() => {
     // Also after a lost connection, when anything may have happened meanwhile
     setConnected(true)
-    load().catch((error) => fail('Could not open the conversation', error))
+    show()
   })
+  const onRefused = useEffectEvent(() => {
+    load().catch(() => {}) // finds out if the chat is gone. The page already says the server is lost
+  })
+  // A browser allows six connections to a server across all its tabs, so a tab
+  // nobody is looking at gives its own up, unless it's reading aloud
+  const wantsStream = useEffectEvent(() => !document.hidden || voiceOn)
+
+  // Doesn't wait for the stream: it never opens for a chat that's gone
+  useEffect(() => { show() }, [id])
 
   useEffect(() => {
-    const source = new EventSource(`/api/conversations/${id}/live`)
-    source.onopen = () => onOpen()
-    source.onmessage = (message) => onEvent(JSON.parse(message.data))
-    source.onerror = () => setConnected(false) // the browser keeps retrying
-    return () => source.close()
-  }, [id])
+    if (gone) return
+    let source: EventSource | null = null
+    let retry: ReturnType<typeof setTimeout>
+    const close = () => {
+      clearTimeout(retry)
+      source?.close()
+      source = null
+    }
+    const open = () => {
+      close()
+      const opened = (source = new EventSource(`/api/conversations/${id}/live`))
+      opened.onopen = () => onOpen()
+      opened.onmessage = (message) => onEvent(JSON.parse(message.data))
+      opened.onerror = () => {
+        setConnected(false)
+        // The browser keeps retrying a lost connection, but not a refused one
+        if (opened.readyState !== EventSource.CLOSED) return
+        onRefused()
+        retry = setTimeout(open, 5000)
+      }
+    }
+    const follow = () => {
+      if (!wantsStream()) close()
+      else if (!source) open()
+    }
+    follow()
+    document.addEventListener('visibilitychange', follow)
+    return () => {
+      document.removeEventListener('visibilitychange', follow)
+      close()
+    }
+  }, [id, gone])
 
   const onMount = useEffectEvent(() => {
     initVoices()
@@ -173,16 +230,6 @@ export function useArena(id: string) {
   const judge = people.find((p) => p.id === conversation?.judgeId) ?? null
   const messages = useMemo(() => conversation?.messages ?? [], [conversation])
 
-  const send = async (command: RunCommand) => {
-    const talks = command.action === 'start' || command.action === 'turn' || command.action === 'verdict' || command.action === 'redo'
-    if (command.action === 'pause' || command.action === 'stop') stopSpeaking()
-    try {
-      setRun(await postJson(`/api/conversations/${id}/run`, { ...command, ...(talks && requestSettings()) }))
-    } catch (error) {
-      fail('That did not work', error)
-    }
-  }
-
   // Says whether it worked, so forms know when to let go of what was typed
   const attempt = async (what: string, request: () => Promise<unknown>) => {
     try {
@@ -192,6 +239,14 @@ export function useArena(id: string) {
       fail(what, error)
       return false
     }
+  }
+
+  // The new state comes in on the stream. The one in the answer can be older by
+  // the time it gets here, so it isn't used.
+  const send = (command: RunCommand) => {
+    const talks = command.action === 'start' || command.action === 'turn' || command.action === 'verdict' || command.action === 'redo'
+    if (command.action === 'pause' || command.action === 'stop') stopSpeaking()
+    return attempt('That did not work', () => postJson(`/api/conversations/${id}/run`, { ...command, ...(talks && requestSettings()) }))
   }
 
   // As the user, the narrator, or any member
@@ -230,6 +285,7 @@ export function useArena(id: string) {
     run,
     status,
     connected,
+    gone,
     judging: run?.judging ?? false,
     talking: Boolean(live || run?.judging), // somebody has the floor right now
     going: status === 'running' || status === 'pausing',

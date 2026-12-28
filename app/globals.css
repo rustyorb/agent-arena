@@ -84,7 +84,7 @@
    where it isn't */
 .thread { container-type: inline-size; }
 .thought { border-color: color-mix(in oklab, var(--c) 45%, transparent); }
-.turn { display: grid; gap: 6px; justify-items: start; }
+.turn { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; justify-items: start; }
 @container (min-width: 700px) {
   .turn.has-lane { max-width: 100%; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); align-items: end; }
 }

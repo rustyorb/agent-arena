@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { isBusy } from "@/lib/runner";
+import { chatChanged, claim, release } from "@/lib/runner";
 import { runTurn, TurnRefused } from "@/lib/turn";
 
 // POST /api/chat
@@ -13,10 +13,14 @@ export async function POST(request: NextRequest) {
   const body = await request.json();
   if (!body.conversationId) return new Response("Missing conversationId", { status: 400 });
 
-  if (isBusy(body.conversationId)) return new Response("Someone is already talking in this chat", { status: 409 });
+  const abort = claim(body.conversationId);
+  if (!abort) return new Response("Someone is already talking in this chat", { status: 409 });
+  const letGo = () => {
+    chatChanged(body.conversationId);
+    release(body.conversationId);
+  };
 
   // Stop paying for a turn nobody is waiting for
-  const abort = new AbortController();
   request.signal.addEventListener("abort", () => abort.abort());
 
   const turn = runTurn({
@@ -34,6 +38,7 @@ export async function POST(request: NextRequest) {
   try {
     first = await turn.next();
   } catch (error) {
+    letGo();
     if (error instanceof TurnRefused) return new Response(error.message, { status: error.status });
     throw error;
   }
@@ -50,6 +55,8 @@ export async function POST(request: NextRequest) {
           console.error("Chat error:", error);
           send({ type: "error", data: (error as Error).message || "Turn failed" });
         }
+      } finally {
+        letGo();
       }
       if (!abort.signal.aborted) controller.close();
     },

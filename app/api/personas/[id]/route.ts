@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { readsFolders } from '@/lib/providers/directory'
 import { prisma } from '@/lib/db'
 import { toEffort } from '@/lib/providers/types'
 import { personaChanged } from '@/lib/runner'
@@ -51,14 +52,11 @@ export async function PUT(
         maxTokens: body.maxTokens ?? 1024,
         provider: body.provider,
         model: body.model,
-        folder: body.folder || null,
+        folder: readsFolders(body.provider) ? body.folder || null : null,
       },
     })
 
     personaChanged()
-
-    // Agents don't re-read their instructions mid-session
-    await prisma.agentSession.deleteMany({ where: { personaId: id } })
 
     return NextResponse.json(persona)
   } catch (error) {

@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft, Pause, Play, RotateCcw } from 'lucide-react'
 import { Faces } from '@/components/chat/face'
+import { Gone } from '@/components/chat/gone'
 import { Marker, Thread, ThreadItem } from '@/components/chat/thread'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
@@ -16,7 +17,7 @@ const CHARS_PER_TICK = 4
 // Re-watch a chat being typed out, at whatever speed
 export default function ReplayPage() {
   const { id } = useParams<{ id: string }>()
-  const { conversation, messages, cast, judge } = useArena(id)
+  const { conversation, messages, cast, judge, gone } = useArena(id)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(1)
   // Which message is being typed, and how much of it is out
@@ -38,6 +39,7 @@ export default function ReplayPage() {
     return () => clearInterval(timer)
   }, [playing, current, speed])
 
+  if (gone) return <Gone />
   if (!conversation) return <div className="flex-1" />
 
   const items: ThreadItem[] = messages.slice(0, head.index)
@@ -77,13 +79,23 @@ export default function ReplayPage() {
       </Thread>
 
       <footer className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-t bg-[--rail] px-4 py-3 md:px-6">
-        <Button
-          className="h-10 min-w-[118px] rounded-full" disabled={messages.length === 0}
-          onClick={() => (finished ? restart() : setPlaying((p) => !p))}
-        >
-          {finished ? <RotateCcw className="mr-2 h-4 w-4" /> : active ? <Pause className="mr-2 h-4 w-4" /> : <Play className="mr-2 h-4 w-4" />}
-          {finished ? 'Play again' : active ? 'Pause' : 'Play'}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            className="h-10 min-w-[118px] rounded-full" disabled={messages.length === 0}
+            onClick={() => (finished ? restart() : setPlaying((p) => !p))}
+          >
+            {finished ? <RotateCcw className="mr-2 h-4 w-4" /> : active ? <Pause className="mr-2 h-4 w-4" /> : <Play className="mr-2 h-4 w-4" />}
+            {finished ? 'Play again' : active ? 'Pause' : 'Play'}
+          </Button>
+          {!finished && (
+            <Button
+              variant="secondary" className="h-10 w-10 rounded-full p-0" disabled={head.index === 0 && head.chars === 0}
+              onClick={restart} aria-label="Start over" title="Start over"
+            >
+              <RotateCcw className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
         <div className="flex items-center gap-3 text-sm">
           <span className="text-muted-foreground">Speed</span>
           <Slider aria-label="Speed" value={[speed]} onValueChange={([v]) => setSpeed(v)} min={0.5} max={4} step={0.5} className="w-28" />
