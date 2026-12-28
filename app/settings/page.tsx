@@ -516,20 +516,37 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          <div>
-            <Label>Memory for local models (tokens)</Label>
-            <Input
-              type="number"
-              min={2048}
-              step={1024}
-              value={conductor.localContext}
-              onChange={(e) =>
-                setConductor((c) => ({ ...c, localContext: parseInt(e.target.value) || 0 }))
-              }
-            />
-            <p className="text-xs text-muted-foreground mt-1">
-              More lets them remember further back, and takes more graphics memory.
-            </p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <Label>Memory for local models (tokens)</Label>
+              <Input
+                type="number"
+                min={2048}
+                step={1024}
+                value={conductor.localContext}
+                onChange={(e) =>
+                  setConductor((c) => ({ ...c, localContext: parseInt(e.target.value) || 0 }))
+                }
+              />
+              <p className="text-xs text-muted-foreground mt-1">
+                More lets them remember further back, and takes more graphics memory.
+              </p>
+            </div>
+            <div>
+              <Label>Thinking for local models (tokens)</Label>
+              <Input
+                type="number"
+                min={0}
+                step={256}
+                value={conductor.localThinking}
+                onChange={(e) =>
+                  setConductor((c) => ({ ...c, localThinking: parseInt(e.target.value) || 0 }))
+                }
+              />
+              <p className="text-xs text-muted-foreground mt-1">
+                Past this they have to answer with what they have. 0 means no limit.
+              </p>
+            </div>
           </div>
 
           <div>

@@ -30,6 +30,7 @@ export interface ChatConfig {
   effort?: Effort;
   cacheKey?: string; // same for every turn that shares a prompt prefix
   contextTokens?: number; // room to ask a local server for
+  thinkingLimit?: number; // it's cut off after this many tokens of thinking, so no need to ask for more
   temperature?: number;
   maxTokens?: number;
   // For agent personas: the session to pick up again and what was said since

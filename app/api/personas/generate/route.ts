@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { collectText, resolveProvider, toEffort, ChatMessage } from "@/lib/providers";
+import { speak } from "@/lib/speak";
 import { extractJson } from "@/lib/extract-json";
 import { FIELDS, WRITABLE, WritableField, writingPrompt } from "@/lib/persona-writer";
 
@@ -31,7 +32,8 @@ export async function POST(request: NextRequest) {
     const { system, user } = writingPrompt(body.field, existing);
     try {
       const answer = await collectText(
-        provider.chat(
+        speak(
+          provider,
           { model, messages: [{ role: "system", content: system }, { role: "user", content: user }], temperature: 1.0, maxTokens: 700 },
           apiKeys[providerId]
         )
@@ -81,7 +83,8 @@ Rules:
   ];
 
   try {
-    const draft = provider.chat(
+    const draft = speak(
+      provider,
       { model, messages, temperature: 1.0, maxTokens: 1024 },
       apiKeys[providerId]
     );

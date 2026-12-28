@@ -6,6 +6,7 @@ export interface ConductorSettings {
   historyDepth: number; // how many recent messages each persona sees; 0 = all of them
   messageCap: number; // turns before "Keep going" stops by itself; 0 = never
   localContext: number; // tokens of context to use on local models
+  localThinking: number; // tokens a local model may think before it has to answer; 0 = no limit
   openingPrompt: string; // first turn; {topic} is replaced with the conversation topic
   turnPrompt: string; // every subsequent turn
   styleSuffix: string; // appended to every persona's system prompt
@@ -17,6 +18,7 @@ export const DEFAULT_CONDUCTOR: ConductorSettings = {
   historyDepth: 0,
   messageCap: 0,
   localContext: 8192,
+  localThinking: 1024,
   openingPrompt:
     'The conversation topic is: "{topic}". Open the conversation in your own voice — set the tone and give the others something to respond to.',
   turnPrompt:
@@ -41,6 +43,7 @@ export function resolveConductor(partial?: Partial<ConductorSettings>): Conducto
   merged.historyDepth = Math.max(0, Math.floor(Number(merged.historyDepth) || 0));
   merged.messageCap = Math.max(0, Math.floor(Number(merged.messageCap) || 0));
   merged.localContext = Math.min(1_000_000, Math.max(2048, Number(merged.localContext) || DEFAULT_CONDUCTOR.localContext));
+  merged.localThinking = Math.max(0, Math.floor(Number(merged.localThinking) || 0));
   merged.openingPrompt = String(merged.openingPrompt || DEFAULT_CONDUCTOR.openingPrompt);
   merged.turnPrompt = String(merged.turnPrompt || DEFAULT_CONDUCTOR.turnPrompt);
   merged.styleSuffix = String(merged.styleSuffix ?? DEFAULT_CONDUCTOR.styleSuffix);

@@ -5,11 +5,12 @@ import { ConductorSettings, resolveConductor } from "@/lib/conductor";
 import { TurnManager, TurnManagerConfig } from "@/lib/orchestrator/turn-manager";
 import { NARRATOR_ID } from "@/lib/outsiders";
 import { costOf, dollars, estimateTokens, Price, promptCost, Usage } from "@/lib/pricing";
-import { ChatEvent, resolveProvider, toEffort } from "@/lib/providers";
+import { resolveProvider, toEffort } from "@/lib/providers";
 import { replyBudget } from "@/lib/providers/http";
-import { isAgent } from "@/lib/providers/directory";
+import { isAgent, isLocal } from "@/lib/providers/directory";
 import { contextWindow } from "@/lib/providers/knobs";
 import { stripLeadingLabels } from "@/lib/sanitize";
+import { speak } from "@/lib/speak";
 
 export interface TurnRequest {
   conversationId: string;
@@ -82,7 +83,8 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   if (!provider) throw new TurnRefused(`Unknown provider: ${speaker.provider}`, 400);
   const facts = (await provider.facts?.(speaker.model, apiKeys[speaker.provider])) ?? {};
   const window = facts.context ?? contextWindow(speaker.provider, speaker.model, conductor.localContext);
-  const reply = replyBudget({ effort, maxTokens: speaker.maxTokens, reasons: facts.reasons }, window);
+  const thinkingLimit = (isLocal(speaker.provider) && conductor.localThinking) || undefined;
+  const reply = replyBudget({ effort, maxTokens: speaker.maxTokens, reasons: facts.reasons, thinkingLimit }, window);
   const room = Math.max(1000, window * 0.9 - reply - estimateTokens(speaker.systemPrompt + conductor.styleSuffix));
   const { messages, instruction } = turnManager.buildPrompt(speaker, room);
 
@@ -141,48 +143,42 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   let content = "";
   let thinking = "";
   const usage: Usage[] = [];
-  const speak = (maxTokens: number): AsyncGenerator<ChatEvent> =>
-    provider.chat(
-      {
-        model: speaker.model,
-        messages,
-        instruction: directions || undefined,
-        effort,
-        session: resumable
-          // Going twice in a row, the last message is the turn instruction
-          ? { id: session.sessionId, sinceLast: missed || (instruction ? "" : messages[messages.length - 1].content) }
-          : undefined,
-        folder: speaker.folder ?? undefined,
-        cacheKey: `${conversationId}:${speaker.id}`,
-        contextTokens: provider.requiresKey ? undefined : window,
-        temperature: speaker.temperature,
-        maxTokens,
-        frequencyPenalty: conductor.frequencyPenalty,
-        presencePenalty: conductor.presencePenalty,
-        signal,
-      },
-      apiKeys[speaker.provider]
-    );
-
-  // Thinking models can burn the whole token budget on reasoning and say
-  // nothing. Retry once with a lifted cap: an empty message must never be
-  // saved, it poisons the next turn.
-  for (const maxTokens of [speaker.maxTokens, Math.max(4096, speaker.maxTokens * 2)]) {
-    thinking = "";
-    for await (const event of speak(maxTokens)) {
-      if (event.type === "thinking") {
-        thinking += event.text;
-        yield { type: "thinking", data: event.text };
-      } else if (event.type === "usage") {
-        usage.push(event.usage);
-      } else if (event.type === "session") {
-        sessionId = event.id;
-      } else {
-        content += event.text;
-        yield { type: "content", data: event.text };
-      }
+  // An empty message must never be saved: it poisons the next turn
+  const events = speak(
+    provider,
+    {
+      model: speaker.model,
+      messages,
+      instruction: directions || undefined,
+      effort,
+      session: resumable
+        // Going twice in a row, the last message is the turn instruction
+        ? { id: session.sessionId, sinceLast: missed || (instruction ? "" : messages[messages.length - 1].content) }
+        : undefined,
+      folder: speaker.folder ?? undefined,
+      cacheKey: `${conversationId}:${speaker.id}`,
+      contextTokens: provider.requiresKey ? undefined : window,
+      temperature: speaker.temperature,
+      maxTokens: speaker.maxTokens,
+      frequencyPenalty: conductor.frequencyPenalty,
+      presencePenalty: conductor.presencePenalty,
+      signal,
+    },
+    apiKeys[speaker.provider],
+    conductor.localThinking
+  );
+  for await (const event of events) {
+    if (event.type === "thinking") {
+      thinking += event.text;
+      yield { type: "thinking", data: event.text };
+    } else if (event.type === "usage") {
+      usage.push(event.usage);
+    } else if (event.type === "session") {
+      sessionId = event.id;
+    } else if (event.type === "text") {
+      content += event.text;
+      yield { type: "content", data: event.text };
     }
-    if (content.trim()) break;
   }
   signal?.throwIfAborted();
   if (!content.trim()) throw new Error(`${speaker.name} produced an empty turn (twice), so it was not saved`);

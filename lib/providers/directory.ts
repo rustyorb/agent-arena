@@ -60,6 +60,9 @@ export const DIRECTORY: ProviderInfo[] = [
 
 export const providerName = (id: string) => DIRECTORY.find((p) => p.id === id)?.name ?? id.replace(/^custom-/, "");
 
+// Servers with a small context: this computer's own, and the ones people add
+export const isLocal = (id: string) => id === "ollama" || id === "lmstudio" || !DIRECTORY.some((p) => p.id === id);
+
 export const readsFolders = (id: string) => DIRECTORY.some((p) => p.id === id && p.folders);
 
 export const isAgent = (id: string) => DIRECTORY.some((p) => p.id === id && p.agent);
