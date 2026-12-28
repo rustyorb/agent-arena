@@ -2,24 +2,23 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { ChevronLeft, MoreVertical, Pause, Play, SendHorizontal, Users, Volume2 } from 'lucide-react'
+import { ChevronLeft, MoreVertical, SendHorizontal, Users, Volume2 } from 'lucide-react'
 import { ChatStats } from '@/components/chat-stats'
 import { Faces } from '@/components/chat/face'
 import { Members } from '@/components/chat/members'
 import { Marker, ThoughtLanes, Thread, ThreadItem } from '@/components/chat/thread'
-import { Button } from '@/components/ui/button'
+import { Transport } from '@/components/chat/transport'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Switch } from '@/components/ui/switch'
 import { dollars } from '@/lib/pricing'
 import type { Arena } from '@/lib/use-arena'
 
 const icon = 'grid h-9 w-9 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground'
 
 export function GroupChat({ arena }: { arena: Arena }) {
-  const { conversation, messages, cast, judge, live, judging, turns, cap, capReached } = arena
+  const { conversation, messages, cast, judge, live, judging, turns, run } = arena
   // Open beside the chat where there's room, tucked away where it would cover it
   const [membersOpen, setMembersOpen] = useState(() => window.matchMedia('(min-width: 1200px)').matches)
   const [stats, setStats] = useState(false)
@@ -52,12 +51,12 @@ export function GroupChat({ arena }: { arena: Arena }) {
             <span className="min-w-0">
               <span className="block truncate font-semibold">{conversation.title}</span>
               <span className="block truncate text-sm text-muted-foreground" role="status">
-                {speaker ? `${speaker.name} is ${live!.thinking && !live!.content ? 'thinking' : 'typing'}…` : judging ? `${judge?.name} is judging the round…` : cast.map((p) => p.name).join(', ')}
+                {speaker ? `${speaker.name} is ${live!.thinking && !live!.content ? 'thinking' : 'typing'}…` : judging ? `${judge?.name} is judging the round…` : run?.status === 'running' ? 'Talking among themselves' : cast.map((p) => p.name).join(', ')}
               </span>
             </span>
           </button>
           <span className="hidden shrink-0 text-sm text-muted-foreground sm:block">
-            {turns}{cap ? ` of ${cap}` : ''} turns{arena.spend.total ? `, ${dollars(arena.spend.total)}` : ''}
+            {turns} turns{arena.spend.total ? `, ${dollars(arena.spend.total)}` : ''}
           </span>
           {arena.voiceOn && (
             <button type="button" onClick={arena.toggleVoice} aria-label="Stop reading turns aloud" title="Reading turns aloud" className={icon}><Volume2 className="h-5 w-5" /></button>
@@ -83,7 +82,9 @@ export function GroupChat({ arena }: { arena: Arena }) {
               <p className="mt-1 text-muted-foreground">Nobody has said anything yet. Take the first turn, or open with a message of your own.</p>
             </div>
           )}
-          {capReached && !live && <Marker>That’s the {cap}-turn cap, so they won’t keep going on their own. Raise it in Settings.</Marker>}
+          {!arena.connected && <Marker>Lost the server. Trying to reconnect.</Marker>}
+          {run?.note && <Marker>{run.note}</Marker>}
+          {run?.status === 'scheduled' && run.startAt && <Marker>They start {new Date(run.startAt).toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' })}{run.daily ? ', and every day at that time' : ''}.</Marker>}
         </Thread>
 
         <Composer arena={arena} />
@@ -102,9 +103,9 @@ export function GroupChat({ arena }: { arena: Arena }) {
 }
 
 function Composer({ arena }: { arena: Arena }) {
-  const { running, judging, auto, setAuto, delay, setDelay } = arena
+  const { live } = arena
   const [text, setText] = useState('')
-  const canSend = !!text.trim() && !running
+  const canSend = !!text.trim()
 
   const send = async () => {
     if (canSend && (await arena.say(text))) setText('')
@@ -122,39 +123,17 @@ function Composer({ arena }: { arena: Arena }) {
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() }
             }}
-            placeholder="Message the group" aria-label="Message the group"
+            placeholder={live ? 'Cut in' : 'Message the group'} aria-label="Message the group"
             className="max-h-40 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[15px] leading-normal outline-none [field-sizing:content] placeholder:text-muted-foreground"
           />
           <button
             type="submit" disabled={!canSend} aria-label="Send"
-            title={running && text.trim() ? 'You can send once they finish typing' : 'Send'}
             className="my-1 grid h-9 w-9 shrink-0 place-items-center rounded-full text-primary-foreground transition-colors enabled:bg-primary enabled:hover:brightness-110 disabled:text-muted-foreground/60"
           >
             <SendHorizontal className="h-[18px] w-[18px]" />
           </button>
         </form>
-
-        <div className="flex h-11 items-center gap-3">
-          {auto && (
-            <label className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground">
-              <input
-                type="range" min={0.5} max={10} step={0.5} value={delay} onChange={(e) => setDelay(Number(e.target.value))}
-                aria-label="Seconds between turns" className="w-20 accent-primary"
-              />
-              every {delay}s
-            </label>
-          )}
-          <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap text-sm">
-            <Switch checked={auto} onCheckedChange={setAuto} /> Keep going
-          </label>
-          <Button
-            variant={running ? 'secondary' : 'default'} className="h-10 min-w-[118px] rounded-full" disabled={judging}
-            onClick={() => (running ? arena.pause() : arena.takeTurn())}
-          >
-            {running ? <Pause className="mr-2 h-4 w-4" /> : <Play className="mr-2 h-4 w-4" />}
-            {judging ? 'Judging' : running ? 'Pause' : 'Next turn'}
-          </Button>
-        </div>
+        <Transport arena={arena} />
       </div>
     </footer>
   )

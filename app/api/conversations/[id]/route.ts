@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { chatChanged, command } from "@/lib/runner";
 
 export async function GET(
   request: NextRequest,
@@ -36,6 +37,7 @@ export async function PATCH(
       ...(budgetUsd !== undefined && { budgetUsd: Math.max(0, Number(budgetUsd) || 0) }),
     },
   });
+  chatChanged(id);
 
   return NextResponse.json(conversation);
 }
@@ -53,6 +55,7 @@ export async function DELETE(
     return NextResponse.json({ error: "Not found" }, { status: 404 });
   }
 
+  await command(id, { action: "stop" });
   await prisma.conversation.delete({
     where: { id },
   });

@@ -16,6 +16,7 @@ interface ListedChat {
   topic: string
   personas: string
   createdAt: string
+  run: { status: string; startAt: string | null } | null
   messages: Array<{ personaId: string; personaName: string; content: string; createdAt: string }>
 }
 
@@ -45,6 +46,11 @@ export function Sidebar({ className }: { className?: string }) {
       const people: Array<{ id: string; avatar: string | null }> = await p.json()
       setChats(list.sort((a, b) => lastActive(b).localeCompare(lastActive(a))))
       setAvatars(Object.fromEntries(people.map((x) => [x.id, x.avatar])))
+      // Chats that lost their keys when the server restarted can go on now
+      const apiKeys = JSON.parse(localStorage.getItem('agent-arena-keys') || '{}')
+      if (list.some((x) => x.run?.status === 'waiting') && Object.values(apiKeys).some(Boolean)) {
+        await fetch('/api/runs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ apiKeys }) })
+      }
     } catch {
       setChats((prev) => prev ?? [])
     }
@@ -53,7 +59,12 @@ export function Sidebar({ className }: { className?: string }) {
     const onChange = () => { refresh() }
     onChange()
     window.addEventListener(CHANGED_EVENT, onChange)
-    return () => window.removeEventListener(CHANGED_EVENT, onChange)
+    // Other chats may be going too, and they don't tell this page
+    const timer = setInterval(() => { if (!document.hidden) onChange() }, 15_000)
+    return () => {
+      window.removeEventListener(CHANGED_EVENT, onChange)
+      clearInterval(timer)
+    }
   }, [path])
 
   const remove = async (chat: ListedChat) => {
@@ -96,12 +107,15 @@ export function Sidebar({ className }: { className?: string }) {
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline gap-2">
                     <span className="truncate font-semibold">{c.title}</span>
+                    {['running', 'pausing'].includes(c.run?.status ?? '') && (
+                      <span className="h-2 w-2 shrink-0 self-center rounded-full bg-[#5fbf7f]" title="Talking now" />
+                    )}
                     <time className="ml-auto shrink-0 text-xs text-muted-foreground group-focus-within:invisible group-hover:invisible">
                       {when(lastActive(c))}
                     </time>
                   </span>
                   <span className="block truncate text-sm text-muted-foreground">
-                    {last ? `${last.personaId === HUMAN_ID ? 'You' : last.personaName}: ${last.content.replace(/\*\*/g, '')}` : c.topic}
+                    {c.run?.status === 'scheduled' && c.run.startAt ? `Starts ${new Date(c.run.startAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : last ? `${last.personaId === HUMAN_ID ? 'You' : last.personaName}: ${last.content.replace(/\*\*/g, '')}` : c.topic}
                   </span>
                 </span>
               </Link>

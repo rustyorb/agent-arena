@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { chatChanged } from "@/lib/runner";
 
 export async function GET(
   request: NextRequest,
@@ -51,5 +52,6 @@ export async function POST(
     },
   });
 
+  chatChanged(id);
   return NextResponse.json(message, { status: 201 });
 }

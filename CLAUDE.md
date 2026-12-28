@@ -56,9 +56,23 @@ Claude Code, Codex, Grok and Gemini CLI as personas, on the logins of the comput
 - `AgentSession` remembers each agent's session per chat, so a turn only sends what it missed. It counts as stale when the agent's last message in the chat isn't the one it remembers, and then the whole transcript is sent
 - They run in `~/.agent-arena/<chat>_<persona>/`, outside any repo, so no CLAUDE.md leaks into the persona
 
+### Runs: the server drives (`lib/runner.ts`)
+
+A chat runs on the server with one loop per chat. Pages only watch and send commands, so closing one changes nothing.
+
+- **Watching:** `GET /api/conversations/[id]/live` streams `RunEvent`s, starting with the full state including the turn in progress. **Steering:** `POST .../run` takes a `RunCommand`. Both shapes are in `lib/run-state.ts`
+- **Pause** lets the speaker finish. **Stop** aborts mid-word, and an unfinished turn isn't saved
+- The `Run` row holds everything needed to go on after a restart, **except API keys, which stay in memory**. `instrumentation.ts` starts a check every 10 seconds that picks up runs whose heartbeat stopped, and starts scheduled ones. A run missing a key takes it from `<PROVIDER>_API_KEY` or waits; the sidebar offers the browser's keys to waiting runs
+- Drivers live on `globalThis`, because Next bundles each route on its own
+- Passing errors (429, 5xx, network) are retried after 5, 20 and 60 seconds. Anything else pauses the chat with the reason in `Run.note`
+- After changing a chat outside the runner, call `chatChanged(id)` so open pages reload it
+- `/api/chat` still takes a single turn, for scripts. It refuses while the runner is busy
+- `proxy.ts` refuses API writes coming from other websites, since the API has no login and can spend money
+
 ### Turns
 
-- **`lib/turn.ts`**: `runTurn()` is one whole turn: load the conversation, pick the speaker, build the prompt, stream, retry an empty reply once, save. `/api/chat` just relays its events. An aborted turn is not saved
+- **`lib/turn.ts`**: `runTurn()` is one whole turn: load the conversation, pick the speaker, build the prompt, stream, retry an empty reply once, save. An aborted turn is not saved
+- **`lib/judge.ts`**: `runJudge()` is one judging round. The runner calls it once everybody has had another turn
 - **`lib/orchestrator/turn-manager.ts`**: decides who speaks next per mode (free/debate/interview/round-robin) and builds the prompt
 - **How much history they see:** all of it, unless it outgrows the model. `contextWindow()` in `knobs.ts` has the sizes; local and custom servers use the Prompt Lab's `localContext`. The oldest messages are then dropped a quarter-window at a time (one per turn would break caching), and the speaker is reminded of their opening
 - **Money:** providers yield a `usage` event, `lib/pricing.ts` turns it into dollars, and it's stored on the message. An unknown price is `null`, never 0. `Conversation.budgetUsd` (default 5, 0 = none) is checked before each turn, so it can overshoot by one reply at most. Prices were copied from vendor pages; update them there
@@ -105,9 +119,10 @@ Schema at `prisma/schema.prisma` with 4 models: `Persona`, `Conversation`, `Mess
 
 The app is a group chat. `components/app-frame.tsx` puts every page in a messenger layout: conversation list left (`components/sidebar.tsx`), the open page right. On a phone it shows one pane at a time.
 
-- `lib/use-arena.ts`: everything a conversation can do (turns, auto-continue, judge, whisper, voice, human messages), with no styling. Fires a window event, `arena:changed`, that the sidebar listens to
+- `lib/use-arena.ts`: everything a conversation screen can do, with no styling. Listens to the runner and passes on commands. Fires a window event, `arena:changed`, that the sidebar listens to
 - `components/chat/thread.tsx`: the message list (bubbles, day markers, verdict cards, typing dots). Follows new text only while the reader is at the bottom. The live chat and the replay both use it
 - `components/chat/group-chat.tsx`: the live chat's header and message box
+- `components/chat/transport.tsx`: start, pause, stop, one turn, and how they run
 - `components/chat/members.tsx`: members panel. Whispering happens here, per member
 - `components/chat/face.tsx`: avatars
 - `components/chat-stats.tsx`: the Statistics dialog
@@ -125,15 +140,12 @@ shadcn/ui (new-york style) with Radix primitives in `components/ui/`. Dark by de
 ## Key Patterns
 
 - All pages under `app/chat/` and `app/settings/` are client components (`'use client'`)
-- Streaming uses raw `ReadableStream` / `TextDecoder` chunked transfer with `AbortController` for cancellation
-- The chat page sends API keys from localStorage (key: `agent-arena-keys`) to the server on each request — keys are not stored server-side
+- API keys live in the browser (localStorage `agent-arena-keys`) and travel with commands that make somebody talk. The server never writes them down
 - Per-provider base URL overrides live in localStorage `agent-arena-urls` (edited on `/settings`, persisted on successful test) and travel as `apiUrls` in chat/judge/forge/validate request bodies; `resolveProvider(id, baseUrl?)` in `lib/providers/index.ts` applies them via a shallow copy since every provider method reads `this.baseUrl`
 - Custom OpenAI-compatible providers: users add `{id: "custom-<slug>", name, url}` entries on `/settings` (stored in localStorage `agent-arena-custom-providers`); `resolveProvider` treats any unknown id WITH a URL as a custom provider via `createCompatProvider()`. The server needs no registry — id/url/key arrive per request. Removing a custom provider cleans its key, URL, and `models-<id>` cache
 - Prisma client singleton pattern in `lib/db.ts` (cached on `globalThis` in dev to survive HMR)
-- Turn orchestration is fully server-side: `/api/chat` loads conversation + personas, runs `TurnManager`, and streams SSE — the client only supplies `conversationId` + `apiKeys` (+ optional `whisper`)
-- Whisper Mode: the client arms a `{personaId, note}` pair; the server adds it to the turn instruction only when that persona is the next speaker, and the `persona` SSE event's `whispered: true` tells the client to disarm
-- Judge auto-rounds are client-triggered: after each `done` event, if unjudged debate messages ≥ combatant count, the chat page calls `/api/chat/judge`
-- Orchestration prompts + context knobs (history depth, message cap, opening/turn/style prompts, frequency/presence penalties) live in `lib/conductor.ts`; users edit them in the Prompt Lab on `/settings` (localStorage `agent-arena-conductor`), the chat page sends them as `conductor` with each turn, and the server merges/clamps via `resolveConductor()`. Aborted turns (Pause/disconnect mid-stream) are not persisted
+- Whispers wait in `Run.whispers`, one per persona, and are used up when that persona's turn is saved
+- Orchestration prompts + context knobs (history depth, message cap, opening/turn/style prompts, frequency/presence penalties) live in `lib/conductor.ts`; users edit them in the Prompt Lab on `/settings` (localStorage `agent-arena-conductor`), the page sends them as `conductor` when starting a run, and the server merges/clamps via `resolveConductor()`. Aborted turns (Pause/disconnect mid-stream) are not persisted
 - **Prompt format is "merged-run"** (`TurnManager.buildPrompt`): the speaker's own past turns are raw `assistant` messages (no name prefix); each consecutive run of other voices collapses into ONE `user` message of labeled transcript (`Name: content`); topic line seeds the first user block; the turn instruction (plus per-mode seasoning from `MODE_SEASONING`) is returned separately and providers append it to the final user message. Guarantees strict user/assistant alternation for any persona count — with 2 personas it reduces to the classic backrooms format. Do not add extra trailing messages; that breaks alternation on local chat templates
 - Anti-repetition: conductor `frequencyPenalty`/`presencePenalty` (defaults 0.4/0.3) go to Chat Completions providers and Ollama (which also gets `repeat_penalty: 1.15`); nobody else takes them. Free conversation is the primary use case, so keep default prompts conversational, not debate-flavored
 - Empty turns are never persisted: `/api/chat` retries once with a lifted token cap (thinking models can burn the budget on reasoning), then errors
