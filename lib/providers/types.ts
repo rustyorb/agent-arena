@@ -42,14 +42,34 @@ export interface ChatConfig {
   // OpenClaw).
   frequencyPenalty?: number;
   presencePenalty?: number;
+  webSearch?: boolean; // may look things up on the web before answering
   signal?: AbortSignal;
+}
+
+// A page a reply leans on. `quote` is the passage, where the vendor gives one.
+export interface Source {
+  url: string;
+  title: string;
+  quote?: string;
+}
+
+// Something looked up on the way to a reply: a web search, or an MCP tool call
+export interface Lookup {
+  id: string;
+  kind: "web" | "tool";
+  name: string; // "web", or the server and tool
+  query?: string;
+  status: "running" | "done" | "failed";
 }
 
 export type ChatEvent =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
   | { type: "usage"; usage: Usage }
-  | { type: "session"; id: string };
+  | { type: "session"; id: string }
+  | { type: "source"; source: Source }
+  | { type: "lookup"; lookup: Lookup } // sent again, with the same id, when its status changes
+  | { type: "aside" }; // the text so far was said on the way to a lookup, and isn't the reply
 
 export interface AIProvider {
   name: string;
