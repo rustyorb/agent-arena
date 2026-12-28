@@ -11,6 +11,17 @@ export function thinkingTokenBudget({ maxTokens, effort = "low" }: Pick<ChatConf
   return Math.max(THINKING_FLOOR[effort], (maxTokens ?? 1024) * 2);
 }
 
+// Tokens to keep free for a reply, and to ask for. A model that thinks (told
+// to, or because it always does) gets the bigger budget. Never more than half
+// the window: on a small local one the thinking would push out the whole chat.
+export function replyBudget(
+  config: Pick<ChatConfig, "maxTokens" | "effort"> & { reasons?: boolean },
+  window = Infinity
+): number {
+  const thinks = config.reasons || (config.effort ?? "low") !== "low";
+  return Math.min(thinks ? thinkingTokenBudget(config) : config.maxTokens ?? 1024, Math.floor(window / 2));
+}
+
 export function splitSystem(messages: ChatMessage[]) {
   return {
     system: messages.find((m) => m.role === "system")?.content,

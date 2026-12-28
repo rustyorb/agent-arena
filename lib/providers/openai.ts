@@ -68,7 +68,17 @@ export const openai: AIProvider = {
         fallbacks: [
         // Summaries need a verified organization
         { match: /summar/i, apply: (b) => { delete b.reasoning?.summary; } },
-        { match: /xhigh/i, apply: (b) => { if (b.reasoning) b.reasoning.effort = "high"; } },
+        // Only what was asked for: the error lists every level the model does take
+        ...(config.effort === "max" ? [{ match: /xhigh/i, apply: (b: any) => { if (b.reasoning) b.reasoning.effort = "high"; } }] : []),
+        // The pro models start at medium
+        ...((config.effort ?? "low") === "low" ? [{
+          match: /\blow\b/i,
+          apply: (b: any) => {
+            if (!b.reasoning) return;
+            b.reasoning.effort = "medium";
+            b.max_output_tokens = thinkingTokenBudget({ ...config, effort: "medium" });
+          },
+        }] : []),
         ...dropping("reasoning", "temperature"),
         ],
       }

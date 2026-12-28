@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Usage } from "../pricing";
+import { readsFolders } from "../providers/directory";
 import type { AIProvider, ChatConfig, ChatEvent, Effort } from "../providers/types";
 import { readableFolders } from "./folders";
 import { findProgram, runJsonLines } from "./process";
@@ -25,6 +26,7 @@ interface Agent {
   signIn: string;
   models: Array<[id: string, name: string]>;
   resumes: boolean;
+  inline?: boolean; // has no flag for instructions, so they go on top of the prompt
   args(launch: Launch): string[];
   env?(launch: Launch): Record<string, string>;
   read(output: AsyncIterable<any>, hasTools: boolean): AsyncGenerator<ChatEvent>;
@@ -32,6 +34,13 @@ interface Agent {
 
 const LOOK_THINGS_UP = (folder: string) =>
   `You have tools that can read the files in ${folder} (read only). When the conversation touches on something that could be in there, search it first, before you speak. Don't announce that you're going to look: look, then give your one finished reply, and say which file it came from.`;
+
+// It used every step on looking things up and never got to its reply
+class OutOfSteps extends Error {
+  constructor(readonly session: string) {
+    super("it ran out of steps");
+  }
+}
 
 // Room to look a few things up, not to wander off
 const stepsFor = (folder?: string) => (folder ? "12" : "1");
@@ -49,7 +58,7 @@ const AGENTS: Agent[] = [
       "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
       // Leaves out the user's own hooks, memory, skills and MCP servers, and
       // keeps their login (--bare wouldn't)
-      "--safe-mode", "--strict-mcp-config",
+      "--safe-mode", "--strict-mcp-config", "--setting-sources", "",
       "--system-prompt-file", systemFile, "--settings", settingsFile,
       "--effort", effort,
       "--max-turns", stepsFor(folder), "--max-budget-usd", DOLLARS_PER_TURN,
@@ -67,18 +76,16 @@ const AGENTS: Agent[] = [
     signIn: "codex login",
     models: [["default", "Its default"], ["gpt-6.3-astra", "GPT-6.3 Astra"], ["gpt-6.2-sol", "GPT-6.2 Sol"], ["gpt-6.1-terra", "GPT-6.1 Terra"], ["gpt-6-luna", "GPT-6 Luna"]],
     resumes: true,
-    args: ({ model, effort, session, systemFile, folder }) => [
+    // Its sandbox stops writes, not reads, and on Windows Codex says itself it
+    // can't be limited to a folder. So no shell, and no folder.
+    args: ({ model, effort, session, systemFile }) => [
       "exec", ...(session ? ["resume", session] : ["--sandbox", "read-only"]),
       "--json", "--skip-git-repo-check", "--ignore-user-config",
       "-c", `model_instructions_file='${systemFile}'`,
       "-c", `model_reasoning_effort='${effort === "max" ? "xhigh" : effort}'`,
       "-c", "model_reasoning_summary='auto'",
       "-c", "approval_policy='never'", "-c", "web_search='disabled'",
-      // Without a named sandbox, Windows refuses every command
-      ...(process.platform === "win32" ? ["-c", "windows.sandbox='unelevated'"] : []),
-      // Its sandbox stops writes, not reads, so without a folder it gets no
-      // shell at all
-      ...["apps", "browser_use", "computer_use", "image_generation", "memories", "plugins", ...(folder ? [] : ["shell_tool", "unified_exec"])]
+      ...["apps", "browser_use", "computer_use", "image_generation", "memories", "plugins", "shell_tool", "unified_exec"]
         .flatMap((feature) => ["--disable", feature]),
       ...(model ? ["-m", model] : []),
       "-",
@@ -92,14 +99,16 @@ const AGENTS: Agent[] = [
     signIn: "grok login",
     models: [["default", "Its default"], ["grok-4.6", "Grok 4.6"], ["grok-4.5", "Grok 4.5"]],
     resumes: true,
-    // Takes the prompt from a file and speaks Claude Code's stream format
-    args: ({ model, effort, session, systemFile, folder }) => [
+    inline: true,
+    // Takes the prompt from a file and speaks Claude Code's stream format. Its
+    // file tools read anything on the computer, so it gets none.
+    args: ({ model, effort, session, systemFile }) => [
       "--prompt-file", systemFile.replace(/system\.md$/, "prompt.md"),
       "--output-format", "streaming-messages-json", "--include-partial-messages",
-      "--max-turns", stepsFor(folder), "--permission-mode", "dontAsk",
+      "--max-turns", "1", "--permission-mode", "dontAsk",
       "--disable-web-search", "--no-subagents", "--no-plan",
       "--effort", effort === "max" ? "high" : effort,
-      ...(folder ? ["--tools", "read_file,list_dir,grep"] : ["--tools", ""]),
+      "--tools", "",
       ...(model ? ["-m", model] : []),
       ...(session ? ["--resume", session] : []),
     ],
@@ -112,7 +121,11 @@ const AGENTS: Agent[] = [
     signIn: "gemini",
     models: [["default", "Its default"]],
     resumes: false,
-    args: ({ model }) => ["--output-format", "stream-json", "--approval-mode", "plan", ...(model ? ["-m", model] : [])],
+    args: ({ model, folder }) => [
+      "--output-format", "stream-json", "--approval-mode", "plan",
+      ...(folder ? ["--include-directories", folder] : []),
+      ...(model ? ["-m", model] : []),
+    ],
     env: ({ systemFile }) => ({ GEMINI_SYSTEM_MD: systemFile }),
     read: readGeminiStream,
   },
@@ -123,6 +136,7 @@ const onPlan = (input = 0, cached = 0, cacheWrite = 0, output = 0): Usage => ({ 
 
 async function* readClaudeStream(output: AsyncIterable<any>, hasTools: boolean): AsyncGenerator<ChatEvent> {
   let aside = "";
+  let replied = false;
   for await (const line of output) {
     const delta = line.type === "stream_event" ? line.event?.delta : undefined;
     if (delta?.thinking) yield { type: "thinking", text: delta.thinking };
@@ -131,6 +145,7 @@ async function* readClaudeStream(output: AsyncIterable<any>, hasTools: boolean):
     if (delta?.text && !hasTools) yield { type: "text", text: delta.text };
     else if (delta?.text) aside += delta.text;
     if (delta?.stop_reason && aside) {
+      replied ||= delta.stop_reason !== "tool_use";
       yield delta.stop_reason === "tool_use" ? { type: "thinking", text: `${aside}\n\n` } : { type: "text", text: aside };
       aside = "";
     }
@@ -144,11 +159,14 @@ async function* readClaudeStream(output: AsyncIterable<any>, hasTools: boolean):
       const written = u.cache_creation_input_tokens ?? 0;
       if (line.session_id) yield { type: "session", id: line.session_id };
       yield { type: "usage", usage: onPlan((u.input_tokens ?? 0) + cached + written, cached, written, u.output_tokens) };
+      if (hasTools && !replied && line.subtype === "error_max_turns" && line.session_id) throw new OutOfSteps(line.session_id);
     }
   }
 }
 
 async function* readCodexStream(output: AsyncIterable<any>): AsyncGenerator<ChatEvent> {
+  let trouble = ""; // it reports a dropped connection and then reconnects by itself
+  let finished = false;
   for await (const line of output) {
     if (line.type === "thread.started") yield { type: "session", id: line.thread_id };
     else if (line.type === "item.completed" && line.item?.type === "reasoning" && line.item.text) yield { type: "thinking", text: `${line.item.text}\n\n` };
@@ -156,11 +174,14 @@ async function* readCodexStream(output: AsyncIterable<any>): AsyncGenerator<Chat
       // With tools it narrates as it goes. Only the last message is the reply.
       if (line.item.phase === "commentary") yield { type: "thinking", text: `${line.item.text}\n\n` };
       else yield { type: "text", text: line.item.text };
-    } else if (line.type === "turn.completed") {
+    } else if (line.type === "error") trouble = line.message ?? "";
+    else if (line.type === "turn.completed") {
+      finished = true;
       const u = line.usage ?? {};
       yield { type: "usage", usage: onPlan(u.input_tokens, u.cached_input_tokens, u.cache_write_input_tokens, u.output_tokens) };
-    } else if (line.type === "turn.failed" || line.type === "error") throw new Error(line.error?.message ?? line.message ?? "the run failed");
+    } else if (line.type === "turn.failed") throw new Error(line.error?.message || trouble || "the run failed");
   }
+  if (!finished) throw new Error(trouble || "it stopped halfway");
 }
 
 async function* readGeminiStream(output: AsyncIterable<any>): AsyncGenerator<ChatEvent> {
@@ -195,6 +216,7 @@ function createAgentProvider(agent: Agent): AIProvider {
 
       const folder = config.folder ? readableFolders()[config.folder] : undefined;
       if (config.folder && !folder) throw new Error(`The folder "${config.folder}" isn't in ARENA_FOLDERS any more.`);
+      if (folder && !readsFolders(agent.id)) throw new Error(`${agent.name} can't be kept inside one folder, so it doesn't get any. Set "Can read" to nothing for this persona.`);
 
       // An empty place of its own per persona and chat. Not inside this repo,
       // or they'd read its instructions as theirs.
@@ -208,25 +230,29 @@ function createAgentProvider(agent: Agent): AIProvider {
       const settingsFile = join(home, "settings.json");
       const system = config.messages.find((m) => m.role === "system")?.content ?? "";
       writeFileSync(systemFile, folder ? `${system}\n\n${LOOK_THINGS_UP(folder)}` : system);
-      writeFileSync(settingsFile, JSON.stringify({ showThinkingSummaries: true }));
+      writeFileSync(settingsFile, JSON.stringify({
+        showThinkingSummaries: true,
+        permissions: { blockReadsOutsideWorkingDirectories: true },
+      }));
 
       const session = agent.resumes ? config.session?.id : undefined;
       const say = (messages: string) => [messages, config.instruction].filter(Boolean).join("\n\n");
 
-      const run = async function* (resume?: string) {
-        const input = say(resume ? config.session!.sinceLast : transcript(config));
+      const run = async function* (resume?: string, wrapUp = false) {
+        const text = wrapUp ? "That's enough looking. Give your finished reply now." : say(resume ? config.session!.sinceLast : transcript(config));
+        const input = agent.inline && !resume ? `${system}\n\n${text}` : text;
         writeFileSync(join(home, "prompt.md"), input);
         const launch: Launch = {
           model: config.model === "default" ? undefined : config.model,
           effort: config.effort ?? "low",
-          session: resume, systemFile, settingsFile, folder,
+          session: resume, systemFile, settingsFile, folder: wrapUp ? undefined : folder,
         };
         yield* agent.read(
           runJsonLines({
             program, args: agent.args(launch), env: agent.env?.(launch), input,
-            cwd: folder && agent.id === "codex-cli" ? folder : home, signal: config.signal,
+            cwd: home, signal: config.signal,
           }),
-          folder !== undefined
+          folder !== undefined && !wrapUp
         );
       };
 
@@ -238,9 +264,10 @@ function createAgentProvider(agent: Agent): AIProvider {
         }
       } catch (error) {
         config.signal?.throwIfAborted();
+        if (error instanceof OutOfSteps) yield* run(error.session, true);
         // The program may have cleaned that session up. Start over with the
         // whole conversation.
-        if (session && !spoke) yield* run();
+        else if (session && !spoke) yield* run();
         else {
           const reason = (error as Error).message;
           const hint = /log ?in|sign|auth|credential/i.test(reason) ? ` Run "${agent.signIn}" in a terminal there.` : "";

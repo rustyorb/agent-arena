@@ -1,4 +1,4 @@
-import { postJson, readJsonStream, thinkingTokenBudget, withInstruction } from "./http";
+import { postJson, readJsonStream, replyBudget, withInstruction } from "./http";
 import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
 
 export const ollama: AIProvider = {
@@ -50,7 +50,7 @@ export const ollama: AIProvider = {
         options: {
           temperature: config.temperature ?? 0.7,
           ...(config.contextTokens ? { num_ctx: config.contextTokens } : {}),
-          num_predict: think ? thinkingTokenBudget(config) : config.maxTokens ?? 1024,
+          num_predict: replyBudget(config, config.contextTokens),
           ...(config.frequencyPenalty ? { frequency_penalty: config.frequencyPenalty, repeat_penalty: 1.15 } : {}),
           ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
         },

@@ -13,7 +13,7 @@ const round = 'h-10 rounded-full'
 // Start, pause, stop. They act on the server, so they mean the same in every
 // open tab.
 export function Transport({ arena }: { arena: Arena }) {
-  const { status, talking, going, run, send, turns } = arena
+  const { status, talking, going, judging, run, send, turns } = arena
   const [options, setOptions] = useState(false)
 
   return (
@@ -35,6 +35,10 @@ export function Transport({ arena }: { arena: Arena }) {
           <Button className={round} onClick={() => send({ action: 'start' })}><Play className="mr-2 h-4 w-4" />Start now</Button>
           <Button variant="secondary" className={round} onClick={() => send({ action: 'stop' })}>Call it off</Button>
         </>
+      ) : judging ? (
+        <Button variant="secondary" className={round} onClick={() => send({ action: 'stop' })} title="Cut the judge off. There won’t be a verdict">
+          <Square className="mr-2 h-4 w-4" />Stop
+        </Button>
       ) : (
         <>
           <Button variant="secondary" className={round} disabled={talking} onClick={() => send({ action: 'turn' })} title="One person speaks, then they wait">

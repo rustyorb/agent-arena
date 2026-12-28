@@ -27,7 +27,8 @@ function Budget({ arena }: { arena: Arena }) {
   const read = messages.reduce((n, m) => n + (m.inputTokens ?? 0), 0)
   const cached = messages.reduce((n, m) => n + (m.cachedTokens ?? 0), 0)
   const save = () => {
-    if (draft !== null && Number(draft) !== limit) change({ budgetUsd: Number(draft) })
+    // An emptied box means never mind. No limit takes a typed 0
+    if (draft?.trim() && Number(draft) !== limit) change({ budgetUsd: Number(draft) })
     setDraft(null)
   }
   return (
@@ -87,7 +88,8 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
         <ul className="space-y-4">
           {cast.map((p, seat) => {
             const said = spoken.filter((m) => m.personaId === p.id).reduce((n, m) => n + words(m.content), 0)
-            const score = scoreboard?.totals[p.id]?.total ?? 0
+            const marks = scoreboard?.totals[p.id]
+            const score = marks?.total ?? 0
             const armed = whispers[p.id]
             const bar = scoreboard ? score / best : total ? said / total : 0
             return (
@@ -109,6 +111,7 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
                 </div>
                 <div className="ml-12 mt-1.5">
                   <div className="h-1 rounded-full bg-muted"><div className="h-1 rounded-full bg-[--c] transition-[width] duration-500" style={{ width: `${bar * 100}%` }} /></div>
+                  {marks && <p className="mt-1.5 text-xs text-muted-foreground">Logic {marks.logic}, persuasion {marks.persuasion}, style {marks.style}</p>}
                   {armed ? (
                     <div className="mt-2 rounded-xl border border-dashed border-input px-3 py-2 text-sm">
                       <p>{armed}</p>
@@ -120,11 +123,9 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
                   ) : writingTo === p.id ? (
                     <form
                       className="mt-2 space-y-2"
-                      onSubmit={(e) => {
+                      onSubmit={async (e) => {
                         e.preventDefault()
-                        whisper(p.id, note.trim())
-                        setNote('')
-                        setWritingTo(null)
+                        if (await whisper(p.id, note.trim())) setWritingTo((now) => (now === p.id ? null : now))
                       }}
                     >
                       <Textarea

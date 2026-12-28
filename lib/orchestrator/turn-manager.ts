@@ -38,7 +38,6 @@ export class TurnManager {
   private personas: Persona[]
   private history: Message[]
   private conductor: ConductorSettings
-  private currentIndex: number = 0
 
   constructor(config: TurnManagerConfig) {
     this.mode = config.mode
@@ -169,75 +168,41 @@ export class TurnManager {
     return prompt
   }
 
+  // Who speaks next is always worked out from the history: a new manager is
+  // made for every turn, so nothing can be remembered in here. People who
+  // aren't in the cast (a human, the narrator) don't count as having a turn.
+  private lastSpeaker(): Persona | undefined {
+    const last = this.history.findLast(m => this.personas.some(p => p.id === m.personaId))
+    return this.personas.find(p => p.id === last?.personaId)
+  }
+
+  // Whoever has been silent the longest. Those who never spoke come first, in
+  // the order of the cast.
+  private quietest(candidates: Persona[]): Persona {
+    const lastTurn = (p: Persona) => this.history.findLastIndex(m => m.personaId === p.id)
+    return candidates.reduce((a, b) => (lastTurn(b) < lastTurn(a) ? b : a))
+  }
+
   private getRoundRobinSpeaker(): Persona {
     // Strict rotation
-    const speaker = this.personas[this.currentIndex % this.personas.length]
-    this.currentIndex++
-    return speaker
+    const last = this.lastSpeaker()
+    return this.personas[last ? (this.personas.indexOf(last) + 1) % this.personas.length : 0]
   }
 
   private getDebateSpeaker(): Persona {
-    // Alternate between personas with different positions
-    if (this.history.length === 0) {
-      return this.personas[0]
-    }
-
-    const lastSpeaker = this.history[this.history.length - 1]
-    const lastPersona = this.personas.find(p => p.id === lastSpeaker.personaId)
-
-    // Find next persona with different position (or just next one)
-    const otherPersonas = this.personas.filter(p =>
-      p.id !== lastPersona?.id && p.position !== lastPersona?.position
-    )
-
-    if (otherPersonas.length > 0) {
-      return otherPersonas[0]
-    }
-
-    // Fallback: pick next persona in order without incrementing shared index
-    const lastIndex = this.personas.findIndex(p => p.id === lastSpeaker.personaId)
-    return this.personas[(lastIndex + 1) % this.personas.length]
+    // Someone with a different position answers, if there is one
+    const last = this.lastSpeaker()
+    const opponents = last ? this.personas.filter(p => p.position !== last.position) : []
+    return this.quietest(opponents.length > 0 ? opponents : this.personas)
   }
 
   private getInterviewSpeaker(): Persona {
     // First persona asks questions, others answer in rotation
-    if (this.history.length === 0) {
-      return this.personas[0] // Interviewer starts
-    }
-
-    const lastSpeaker = this.history[this.history.length - 1]
-
-    // If interviewer just spoke, pick next interviewee
-    if (lastSpeaker.personaId === this.personas[0].id) {
-      const interviewees = this.personas.slice(1)
-      const speaker = interviewees[this.currentIndex % interviewees.length]
-      this.currentIndex++
-      return speaker
-    }
-
-    // Otherwise, back to interviewer
-    return this.personas[0]
+    const [interviewer, ...interviewees] = this.personas
+    return this.lastSpeaker() === interviewer ? this.quietest(interviewees) : interviewer
   }
 
   private getFreeSpeaker(): Persona {
-    // Smart selection: pick someone who hasn't spoken recently
-    if (this.history.length === 0) {
-      return this.personas[0]
-    }
-
-    // Get last 3 speakers
-    const recentSpeakers = this.history.slice(-3).map(m => m.personaId)
-    
-    // Find personas who haven't spoken recently
-    const candidates = this.personas.filter(p => !recentSpeakers.includes(p.id))
-    
-    if (candidates.length > 0) {
-      return candidates[0]
-    }
-
-    // Fallback: pick next persona in order without incrementing shared index
-    const lastSpeakerId = this.history[this.history.length - 1].personaId
-    const lastIndex = this.personas.findIndex(p => p.id === lastSpeakerId)
-    return this.personas[(lastIndex + 1) % this.personas.length]
+    return this.quietest(this.personas)
   }
 }

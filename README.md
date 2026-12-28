@@ -381,7 +381,7 @@ agent-arena/
 | **Ollama** | 🏠 | port `11434` | none | `ollama pull` and go |
 | **Google Gemini** | ☁️ | `generativelanguage.googleapis.com` | `Bearer` | Gemini and Gemma |
 | **28 more** | ☁️ | see [`directory.ts`](lib/providers/directory.ts) | `Bearer` | NanoGPT, Venice, Groq, DeepSeek, Mistral, Together, Fireworks, Cerebras, DeepInfra, Moonshot, Z.ai, Featherless, Chutes, Hugging Face, Nous, NVIDIA and friends |
-| **Claude Code, Codex, Grok CLI, Gemini CLI** | 🖥️ | the program on your machine | your own login | your plan, no API key. Can read a folder you allow |
+| **Claude Code, Codex, Grok CLI, Gemini CLI** | 🖥️ | the program on your machine | your own login | your plan, no API key. Claude Code and Gemini CLI can read a folder you allow |
 | **Your Weird Thing™** | 🛠️ | any OpenAI-compatible URL | optional | vLLM, LocalAI, text-gen-webui, llama.cpp, LiteLLM… added on `/settings` by address |
 
 All 40 hide behind one interface — every provider is an `AsyncGenerator<string>` in a trench coat:
@@ -528,7 +528,7 @@ DATABASE_URL="file:./prisma/dev.db"
 # OLLAMA_URL=http://localhost:11434
 # OPENCLAW_URL=http://localhost:18789
 
-# Optional — folders Claude Code and Codex personas may read (never write)
+# Optional — folders Claude Code and Gemini CLI personas may read (never write)
 # ARENA_FOLDERS="Vault=D:\Notes;Papers=C:\Users\me\papers"
 ```
 

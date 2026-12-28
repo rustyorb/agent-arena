@@ -65,7 +65,9 @@ export async function* streamResponses(
 }
 
 // GPT-5.6 and later cache up to marked points. Mark the end of the history, so
-// the instruction after it doesn't spoil the match. The persona goes in as a
+// the instruction after it doesn't spoil the match. Only marks in the request
+// itself are looked up, so where the history ended on the speaker's last turn,
+// one user message back, needs its mark again. The persona goes in as a
 // developer message because top-level `instructions` are never cached.
 function cachedInput(system: string | undefined, rest: ChatMessage[], instruction?: string) {
   const text = (value: string, mark = false) => ({
@@ -73,14 +75,15 @@ function cachedInput(system: string | undefined, rest: ChatMessage[], instructio
     text: value,
     ...(mark && { prompt_cache_breakpoint: { mode: "explicit" } }),
   });
+  const marked = rest.flatMap((m, i) => (m.role === "user" ? [i] : [])).slice(-2);
   return {
     prompt_cache_options: { mode: "explicit" },
     input: [
       ...(system ? [{ type: "message", role: "developer", content: [text(system)] }] : []),
       ...rest.map((m, i) =>
-        m.role === "assistant" || i < rest.length - 1
-          ? { type: "message", role: m.role, content: m.content }
-          : { type: "message", role: m.role, content: [text(m.content, true), ...(instruction ? [text(instruction)] : [])] }
+        marked.includes(i)
+          ? { type: "message", role: m.role, content: [text(m.content, true), ...(instruction && i === rest.length - 1 ? [text(instruction)] : [])] }
+          : { type: "message", role: m.role, content: m.content }
       ),
     ],
   };

@@ -95,6 +95,29 @@ export function costOf(provider: string, model: string, usage: Usage, published?
   return (fresh * r.input + usage.cached * r.cached + usage.cacheWrite * r.write + usage.output * r.output) / 1e6;
 }
 
+// How long a cached prompt stays around, in minutes. Five where the vendor
+// doesn't promise more.
+const cacheMinutes = (provider: string, model: string) =>
+  provider === "openai" && /^gpt-(5\.[6-9]|[6-9])/.test(model) ? 30 : 5;
+
+// What sending a prompt will cost, before any reply. `last` is the speaker's
+// previous message: when that one was read from a cache and it's recent, all
+// it sent will be read from there again, and only the rest is new.
+export function promptCost(
+  provider: string,
+  model: string,
+  tokens: number,
+  published?: Price,
+  last?: { model: string; inputTokens: number | null; cachedTokens: number | null; createdAt: Date }
+): number | null {
+  const warm =
+    last?.cachedTokens &&
+    last.model === `${provider}/${model}` && // caches aren't shared between models
+    Date.now() - last.createdAt.getTime() < cacheMinutes(provider, model) * 60_000;
+  const cached = warm ? Math.min(tokens, last.inputTokens ?? 0) : 0;
+  return costOf(provider, model, { input: tokens, cached, cacheWrite: 0, output: 0 }, published);
+}
+
 // Close enough for deciding what fits. Never used for billing.
 export const estimateTokens = (text: string) => Math.ceil(text.length / 3.5);
 

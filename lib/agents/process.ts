@@ -18,11 +18,12 @@ export function findProgram(name: string): string | undefined {
 
 // These agents must run on the user's own login. A key in the environment would
 // quietly take over and bill it, and a parent agent's variables confuse them.
+// The other vendors' keys are none of their business either.
 function agentEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
   const keep = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_GIT_BASH_PATH", "CODEX_HOME", "GROK_HOME"]);
   for (const name of Object.keys(env)) {
-    if (/^(CLAUDE|ANTHROPIC|OPENAI|CODEX|XAI|GROK|GEMINI|GOOGLE)/i.test(name) && !keep.has(name)) delete env[name];
+    if (/^(CLAUDE|ANTHROPIC|OPENAI|CODEX|XAI|GROK|GEMINI|GOOGLE)|API_?KEY|TOKEN|SECRET|PASSWORD/i.test(name) && !keep.has(name)) delete env[name];
   }
   return env;
 }

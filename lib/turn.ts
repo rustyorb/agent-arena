@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db";
+import type { Message } from "@/lib/generated/prisma/client";
 import { ConductorSettings, resolveConductor } from "@/lib/conductor";
 import { TurnManager, TurnManagerConfig } from "@/lib/orchestrator/turn-manager";
 import { NARRATOR_ID } from "@/lib/outsiders";
-import { costOf, dollars, estimateTokens, Price, Usage } from "@/lib/pricing";
+import { costOf, dollars, estimateTokens, Price, promptCost, Usage } from "@/lib/pricing";
 import { ChatEvent, resolveProvider, toEffort } from "@/lib/providers";
-import { thinkingTokenBudget } from "@/lib/providers/http";
+import { replyBudget } from "@/lib/providers/http";
 import { isAgent } from "@/lib/providers/directory";
 import { contextWindow } from "@/lib/providers/knobs";
 import { stripLeadingLabels } from "@/lib/sanitize";
@@ -23,7 +25,7 @@ export type TurnEvent =
   | { type: "persona"; data: { id: string; name: string; avatar: string | null; model: string; whispered: boolean } }
   | { type: "thinking"; data: string }
   | { type: "content"; data: string }
-  | { type: "done"; data: { personaId: string; content: string; costUsd: number | null } };
+  | { type: "done"; data: { personaId: string; content: string; costUsd: number | null; message: Message } };
 
 // For problems with the request itself, before any model is involved
 export class TurnRefused extends Error {
@@ -80,7 +82,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   if (!provider) throw new TurnRefused(`Unknown provider: ${speaker.provider}`, 400);
   const facts = (await provider.facts?.(speaker.model, apiKeys[speaker.provider])) ?? {};
   const window = facts.context ?? contextWindow(speaker.provider, speaker.model, conductor.localContext);
-  const reply = effort === "low" ? speaker.maxTokens : thinkingTokenBudget({ effort, maxTokens: speaker.maxTokens });
+  const reply = replyBudget({ effort, maxTokens: speaker.maxTokens, reasons: facts.reasons }, window);
   const room = Math.max(1000, window * 0.9 - reply - estimateTokens(speaker.systemPrompt + conductor.styleSuffix));
   const { messages, instruction } = turnManager.buildPrompt(speaker, room);
 
@@ -89,9 +91,10 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   if (conversation.budgetUsd > 0) {
     const spent = conversation.messages.reduce((sum, m) => sum + (m.costUsd ?? 0), 0);
     const prompt = messages.reduce((n, m) => n + estimateTokens(m.content), 0);
-    const ahead = costOf(speaker.provider, speaker.model, { input: prompt, cached: 0, cacheWrite: 0, output: 0 }, facts.price) ?? 0;
+    const last = conversation.messages.findLast((m) => m.personaId === speaker.id && !m.isJudge);
+    const ahead = promptCost(speaker.provider, speaker.model, prompt, facts.price, last) ?? 0;
     if (spent + ahead > conversation.budgetUsd) {
-      throw new TurnRefused(`This chat has reached its ${dollars(conversation.budgetUsd)} budget. Raise it in the members panel to go on.`, 402);
+      throw new TurnRefused(`The next turn would take this chat past its ${dollars(conversation.budgetUsd)} budget. Raise it in the members panel to go on.`, 402);
     }
   }
 
@@ -106,15 +109,29 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   ].filter(Boolean).join("\n\n");
 
   // An agent that has spoken here before keeps its own session, and only needs
-  // to hear what it missed. If its last message isn't the one we remember, the
-  // chat was changed behind its back.
+  // to hear what it missed: everything since the last thing it was told, except
+  // its own reply. If that reply isn't the one we remember, or its instructions
+  // are no longer the same, it starts over with the whole conversation.
   const spoken = conversation.messages.filter((m) => !m.isJudge);
-  const lastOwn = spoken.findLastIndex((m) => m.personaId === speaker.id);
-  const session = isAgent(speaker.provider)
-    ? await prisma.agentSession.findUnique({ where: { conversationId_personaId: { conversationId, personaId: speaker.id } } })
-    : null;
-  const resumable = session && lastOwn >= 0 && spoken[lastOwn].id === session.lastMessageId;
+  const agent = isAgent(speaker.provider);
+  const sessionKey = { conversationId, personaId: speaker.id };
+  const brief = agent
+    ? createHash("sha256").update(JSON.stringify([speaker.provider, speaker.model, speaker.folder, messages[0].content])).digest("hex")
+    : "";
+  const session = agent ? await prisma.agentSession.findUnique({ where: { conversationId_personaId: sessionKey } }) : null;
+  const heard = session?.heardId ? spoken.findIndex((m) => m.id === session.heardId) : -1;
+  const since = spoken.slice(heard + 1);
+  const own = since.filter((m) => m.personaId === speaker.id);
+  const resumable =
+    session && session.brief === brief && (heard >= 0 || !session.heardId) && own.length === 1 && own[0].id === session.lastMessageId;
+  const missed = since
+    .filter((m) => m.personaId !== speaker.id)
+    .map((m) => (m.personaId === NARRATOR_ID ? `[Scene: ${m.content}]` : `${m.personaName}: ${m.content}`))
+    .join("\n\n");
   let sessionId = "";
+  // A turn that gets stopped still ends up in the program's own record of the
+  // session. Forgetting it now means only a finished turn is built on.
+  if (session) await prisma.agentSession.deleteMany({ where: sessionKey });
 
   yield {
     type: "persona",
@@ -132,7 +149,8 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
         instruction: directions || undefined,
         effort,
         session: resumable
-          ? { id: session.sessionId, sinceLast: spoken.slice(lastOwn + 1).map((m) => (m.personaId === NARRATOR_ID ? `[Scene: ${m.content}]` : `${m.personaName}: ${m.content}`)).join("\n\n") }
+          // Going twice in a row, the last message is the turn instruction
+          ? { id: session.sessionId, sinceLast: missed || (instruction ? "" : messages[messages.length - 1].content) }
           : undefined,
         folder: speaker.folder ?? undefined,
         cacheKey: `${conversationId}:${speaker.id}`,
@@ -185,12 +203,17 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
     },
   });
   if (sessionId) {
-    const now = { sessionId, lastMessageId: saved.id };
-    await prisma.agentSession.upsert({
-      where: { conversationId_personaId: { conversationId, personaId: speaker.id } },
-      create: { conversationId, personaId: speaker.id, ...now },
-      update: now,
-    });
+    // Not if what it was told has been edited or deleted while it talked
+    const now = await prisma.message.findMany({ where: { conversationId }, select: { id: true, content: true } });
+    const current = new Map(now.map((m) => [m.id, m.content]));
+    if (spoken.every((m) => current.get(m.id) === m.content)) {
+      const memory = { sessionId, lastMessageId: saved.id, heardId: spoken[spoken.length - 1]?.id ?? "", brief };
+      await prisma.agentSession.upsert({
+        where: { conversationId_personaId: sessionKey },
+        create: { ...sessionKey, ...memory },
+        update: memory,
+      });
+    }
   }
-  yield { type: "done", data: { personaId: speaker.id, content, costUsd: bill.costUsd } };
+  yield { type: "done", data: { personaId: speaker.id, content, costUsd: bill.costUsd, message: saved } };
 }

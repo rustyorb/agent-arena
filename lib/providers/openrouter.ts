@@ -46,6 +46,6 @@ export const openrouter: AIProvider = {
     const effort = config.effort === "max" ? "xhigh" : config.effort ?? "low";
     yield* streamCompletions(this.name, this.baseUrl, { Authorization: `Bearer ${apiKey}` }, config, {
       reasoning: { effort },
-    });
+    }, { facts: await this.facts!(config.model, apiKey) });
   },
 };

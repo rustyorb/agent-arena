@@ -10,6 +10,7 @@ export interface ProviderInfo {
   own?: true;
   // Runs as a program on the server, on the user's own plan
   agent?: true;
+  folders?: true; // an agent that can be kept inside the one folder it's given
 }
 
 export const DIRECTORY: ProviderInfo[] = [
@@ -22,10 +23,10 @@ export const DIRECTORY: ProviderInfo[] = [
   { id: "ollama", name: "Ollama", url: "http://localhost:11434", key: "none", own: true },
   { id: "openclaw", name: "OpenClaw", url: "http://localhost:18789", key: "optional", own: true },
 
-  { id: "claude-code", name: "Claude Code", url: "", key: "none", own: true, agent: true },
+  { id: "claude-code", name: "Claude Code", url: "", key: "none", own: true, agent: true, folders: true },
   { id: "codex-cli", name: "Codex CLI", url: "", key: "none", own: true, agent: true },
   { id: "grok-cli", name: "Grok CLI", url: "", key: "none", own: true, agent: true },
-  { id: "gemini-cli", name: "Gemini CLI", url: "", key: "none", own: true, agent: true },
+  { id: "gemini-cli", name: "Gemini CLI", url: "", key: "none", own: true, agent: true, folders: true },
 
   { id: "nanogpt", name: "NanoGPT", url: "https://nano-gpt.com/api/v1", key: "required" },
   { id: "venice", name: "Venice", url: "https://api.venice.ai/api/v1", key: "required" },
@@ -58,5 +59,7 @@ export const DIRECTORY: ProviderInfo[] = [
 ];
 
 export const providerName = (id: string) => DIRECTORY.find((p) => p.id === id)?.name ?? id.replace(/^custom-/, "");
+
+export const readsFolders = (id: string) => DIRECTORY.some((p) => p.id === id && p.folders);
 
 export const isAgent = (id: string) => DIRECTORY.some((p) => p.id === id && p.agent);

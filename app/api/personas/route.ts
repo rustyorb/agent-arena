@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import { readsFolders } from '@/lib/providers/directory'
 import { prisma } from '@/lib/db'
 import { toEffort } from '@/lib/providers/types'
 
@@ -33,7 +34,7 @@ export async function POST(request: Request) {
         maxTokens: body.maxTokens ?? 1024,
         provider: body.provider,
         model: body.model,
-        folder: body.folder || null,
+        folder: readsFolders(body.provider) ? body.folder || null : null,
       },
     })
 
