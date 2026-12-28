@@ -9,7 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Trash2 } from "lucide-react";
 import { Face } from "@/components/chat/face";
 import { connectedModels, stored } from "@/lib/connected-models";
-import { cloudOnly, pickCloud, pickLocal } from "@/lib/pick-models";
+import { cloudOnly, pickCloud, pickCustom, pickLocal } from "@/lib/pick-models";
 import { useLocalServers } from "@/lib/use-local-servers";
 
 const PERSONA_TEMPLATES = [
@@ -92,8 +92,10 @@ export default function PersonasPage() {
   const createFromTemplate = async (template: typeof PERSONA_TEMPLATES[number]) => {
     setCreatingTemplate(template.name);
     // On something that's connected, or else what most people start with
-    const runsOn = pickCloud(cloudOnly(connectedModels(), stored("agent-arena-keys", {})))
+    const connected = connectedModels();
+    const runsOn = pickCloud(cloudOnly(connected, stored("agent-arena-keys", {})))
       ?? (servers && pickLocal(servers))
+      ?? pickCustom(connected)[0]
       ?? { provider: "anthropic", model: "claude-sonnet-5-6" };
     try {
       const res = await fetch("/api/personas", {

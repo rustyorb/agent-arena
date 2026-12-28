@@ -50,6 +50,7 @@ export async function* streamResponses(
   };
 
   const reply = new Reply(name);
+  let final = false; // some go on asking when they can't have any more
   for (let step = 1; ; step++) {
     const res = await postJson(name, url, headers, body, {
       signal: config.signal,
@@ -66,11 +67,12 @@ export async function* streamResponses(
 
     const output = yield* reply.read(res);
     const calls = output.filter((item) => item.type === "function_call");
-    if (!calls.length || !toolbox) return;
+    if (!calls.length || !toolbox || final) return;
     yield* reply.talk.interrupt();
     const { results, last } = yield* toolbox.run(calls.map((c) => ({ name: c.name, args: parseArgs(c.arguments ?? "") })), step, config.signal);
     // Its own output goes back whole, thinking included
     body.input = [...body.input, ...output, ...calls.map((c, i) => ({ type: "function_call_output", call_id: c.call_id, output: results[i].text }))];
+    final = last;
     if (last) body.tool_choice = "none";
   }
 }

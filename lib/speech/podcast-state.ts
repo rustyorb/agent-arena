@@ -6,6 +6,7 @@ export interface PodcastQuote {
   costUsd: number;
   unpriced: number; // lines on a service that doesn't say what it charges
   refusal: string | null; // why it can't be made
+  made: boolean; // the finished one is still the same as this one would be
 }
 
 export interface PodcastState {

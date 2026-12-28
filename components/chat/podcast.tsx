@@ -48,8 +48,8 @@ function Studio({ chatId }: { chatId: string }) {
       const going: PodcastState | null = await (await fetch(url)).json()
       if (going?.status === 'making') return setState(going)
       const now: PodcastQuote = await (await postSpeech(url, { speech: speechChoice(), quote: true })).json()
-      // One made earlier will do, unless something has been said since
-      setState(going?.status === 'ready' && now.ready === now.lines && going.total === now.lines ? going : null)
+      // One made earlier will do, unless something has changed since
+      setState(now.made ? going : null)
       setQuote(now)
     } catch (e) {
       setError((e as Error).message)

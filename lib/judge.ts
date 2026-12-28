@@ -41,7 +41,7 @@ export async function runJudge({ conversationId, apiKeys = {}, apiUrls = {}, fin
   const provider = resolveProvider(judge.provider, apiUrls[judge.provider]);
   if (!provider) throw new TurnRefused(`Unknown provider: ${judge.provider}`, 400);
 
-  const board = readScoreboard(conversation.scores);
+  const board = readScoreboard(conversation.scores, conversation.messages);
   const heard = conversation.messages.filter((m) => !m.isJudge);
   const spoken = heard.filter((m) => !isOutsider(m.personaId));
   const fresh = spoken.slice(board.lastJudgedCount);
@@ -158,11 +158,14 @@ export async function runJudge({ conversationId, apiKeys = {}, apiUrls = {}, fin
       board.rounds++;
     }
     addUp(board, Object.fromEntries(names));
-    board.lastJudgedCount = spoken.length;
     board.winner = verdict.winner; // more was said since the last one, so that no longer counts
 
-    await prisma.$transaction([
-      prisma.message.create({
+    await prisma.$transaction(async (tx) => {
+      // Some of it may have been deleted while the judge was thinking
+      const left = new Set((await tx.message.findMany({ where: { conversationId, isJudge: false }, select: { id: true } })).map((m) => m.id));
+      board.lastJudgedCount = spoken.filter((m) => left.has(m.id)).length;
+      const scores = JSON.stringify(board);
+      await tx.message.create({
         data: {
           conversationId,
           personaId: judge.id,
@@ -170,13 +173,13 @@ export async function runJudge({ conversationId, apiKeys = {}, apiUrls = {}, fin
           model: `${judge.provider}/${judge.model}`,
           content: verdictText(verdict),
           verdict: JSON.stringify(verdict),
-          scores: JSON.stringify(board), // for a branch from here
+          scores, // for a branch from here
           isJudge: true,
           ...bill(),
         },
-      }),
-      prisma.conversation.update({ where: { id: conversationId }, data: { scores: JSON.stringify(board) } }),
-    ]);
+      });
+      await tx.conversation.update({ where: { id: conversationId }, data: { scores } });
+    });
     return { scoreboard: board, verdict: verdict.line, final };
   } catch (error) {
     // No message to put the bill on

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import { ChevronLeft } from 'lucide-react'
@@ -14,6 +14,8 @@ import { Timeline } from '@/components/dynamics/timeline'
 import type { Reading } from '@/lib/measure'
 import { useArena } from '@/lib/use-arena'
 
+const EVERY = 2000 // ms between two looks at the measurements
+
 // How a chat develops, read along by a small model: who stands where, who gives
 // way, and who repeats whom. Everything opens up into what it's based on.
 export default function DynamicsPage() {
@@ -24,17 +26,33 @@ export default function DynamicsPage() {
   const [failed, setFailed] = useState(false)
   const [subject, setSubject] = useState<Subject | null>(null)
 
+  // There's news with every label, and a long chat takes a while to work out.
+  // So one look at a time, and what happens meanwhile waits for the next.
+  const look = useRef(() => {})
   useEffect(() => {
     let current = true
-    fetch(`/api/conversations/${id}/dynamics`)
-      .then(async (res) => {
+    let resting = false
+    let again = false
+    look.current = async () => {
+      if (resting) { again = true; return }
+      resting = true
+      again = false
+      try {
+        const res = await fetch(`/api/conversations/${id}/dynamics`)
         if (!res.ok) throw new Error()
         const read = await res.json()
         if (current) { setReading(read); setFailed(false) }
-      })
-      .catch(() => { if (current) setFailed(true) })
+      } catch {
+        if (current) setFailed(true)
+      }
+      setTimeout(() => {
+        resting = false
+        if (current && again) look.current()
+      }, EVERY)
+    }
     return () => { current = false }
-  }, [id, measured, conversation])
+  }, [id])
+  useEffect(() => { look.current() }, [id, measured, conversation])
 
   if (gone) return <Gone />
   if (!conversation) return <div className="flex-1" />

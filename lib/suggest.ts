@@ -3,24 +3,24 @@
 import type { ConnectedProvider } from "@/lib/connected-models";
 import { isAgent, isLocal } from "@/lib/providers/directory";
 
-const CHEAP: Array<[provider: string, model: RegExp]> = [
-  ["anthropic", /haiku-5-5/],
-  ["openai", /^gpt-6-luna/],
-  ["openrouter", /claude-haiku-5\.5|gpt-6-luna|deepseek-v4\.1-flash/],
-  ["gemini", /flash-lite/],
-];
+// Small and good enough, whoever sells it. Best first.
+const CHEAP = [/claude-haiku-5[.-]5$/, /gpt-6-luna$/, /deepseek-v4\.1-flash/, /gemini-[\d.]+-flash-lite$/];
 
 export const reads = (model: string) => !/embed|rerank|bge|minilm/i.test(model);
 
 export function suggestReader(connected: ConnectedProvider[]): string | undefined {
-  const find = (provider: string, model: RegExp) => connected.find((p) => p.provider === provider)?.models.find((m) => model.test(m.id));
-  for (const [provider, model] of CHEAP) {
-    const found = find(provider, model);
-    if (found) return `${provider}/${found.id}`;
+  // The makers themselves before the shops that resell them
+  const cloud = connected.filter((p) => !isLocal(p.provider) && !isAgent(p.provider));
+  const makers = ["anthropic", "openai", "deepseek", "gemini"];
+  cloud.sort((a, b) => Number(makers.includes(b.provider)) - Number(makers.includes(a.provider)));
+  for (const cheap of CHEAP) {
+    for (const { provider, models } of cloud) {
+      const found = models.find((m) => cheap.test(m.id));
+      if (found) return `${provider}/${found.id}`;
+    }
   }
   const local = connected.filter((p) => isLocal(p.provider));
-  const other = connected.filter((p) => !isLocal(p.provider) && !isAgent(p.provider));
-  for (const { provider, models } of [...local, ...other]) {
+  for (const { provider, models } of [...local, ...cloud]) {
     const readers = models.filter((m) => reads(m.id));
     const found = readers.find((m) => /qwen|gemma|llama|mistral/i.test(m.id)) ?? readers[0];
     if (found) return `${provider}/${found.id}`;

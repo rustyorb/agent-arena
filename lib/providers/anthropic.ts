@@ -116,6 +116,7 @@ export const anthropic: AIProvider = {
 
     const reply = new Reply();
     let pauses = 0;
+    let final = false; // some go on asking when they can't have any more
     for (let step = 1; ; step++) {
       const res = await postJson(this.name, `${this.baseUrl}/messages`, authHeaders(apiKey), body, {
         signal: config.signal,
@@ -132,7 +133,7 @@ export const anthropic: AIProvider = {
         continue;
       }
       const calls = blocks.filter((b) => b.type === "tool_use");
-      if (stop !== "tool_use" || !calls.length || !config.toolbox) return;
+      if (stop !== "tool_use" || !calls.length || !config.toolbox || final) return;
 
       const { results, last } = yield* config.toolbox.run(calls.map((b) => ({ name: b.name, args: b.args })), step, config.signal);
       for (const call of calls) delete call.args;
@@ -142,6 +143,7 @@ export const anthropic: AIProvider = {
           type: "tool_result", tool_use_id: b.id, content: results[i].text, ...(results[i].failed && { is_error: true }),
         })),
       }];
+      final = last;
       if (last) body.tool_choice = { type: "none" };
     }
   },

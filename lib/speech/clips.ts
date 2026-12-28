@@ -12,7 +12,7 @@ import { dollars } from "@/lib/pricing";
 import { spentOn } from "@/lib/spending";
 import { assignVoices, goodVoices } from "./casting";
 import { parseVoice, SpeechChoice, VoiceRef } from "./engines";
-import { modelsOf, priceFor, Settings, voiceOver } from "./index";
+import { BrokeOff, modelsOf, priceFor, Settings, stubbornly, voiceOver } from "./index";
 import { cleanForSpeech } from "./text";
 import { secondsOf, wavHeader } from "./wav";
 
@@ -25,22 +25,23 @@ export class SpeechRefused extends Error {
   }
 }
 
-// Everybody's voice: their own, or one of the chosen service's that nobody
-// else in this chat has. Without either they're left out.
-export async function castVoices(chat: Conversation, choice: SpeechChoice | null, settings: Settings): Promise<Record<string, VoiceRef>> {
+// The voices of `speakers`: their own, or one of the chosen service's that
+// nobody else in this chat has. Without either they're left out.
+export async function castVoices(chat: Conversation, speakers: string[], choice: SpeechChoice | null, settings: Settings): Promise<Record<string, VoiceRef>> {
   const members: string[] = JSON.parse(chat.personas);
-  // People who have left still have lines in it. Last, so they change nothing
-  // for the others.
+  // In the order they were first heard, which nobody coming or leaving changes.
+  // A new voice would mean paying for their old lines again.
   const heard = await prisma.message.findMany({
     where: { conversationId: chat.id }, distinct: ["personaId"], orderBy: { createdAt: "asc" }, select: { personaId: true },
   });
-  const ids = [...new Set([...members, ...(chat.judgeId ? [chat.judgeId] : []), NARRATOR_ID, HUMAN_ID, ...heard.map((m) => m.personaId)])];
+  const ids = [...new Set([...heard.map((m) => m.personaId), ...members, ...(chat.judgeId ? [chat.judgeId] : []), NARRATOR_ID, HUMAN_ID])];
   const cast: Record<string, VoiceRef> = {};
   for (const p of await prisma.persona.findMany({ where: { id: { in: ids } }, select: { id: true, voice: true } })) {
     const voice = parseVoice(p.voice);
     if (voice) cast[p.id] = voice;
   }
-  if (choice) {
+  // The chosen service may be down, so it's only asked when somebody needs it
+  if (choice && speakers.some((id) => !cast[id])) {
     const model = (await modelsOf(choice.engine, settings)).find((m) => m.id === choice.model);
     if (!model) throw new Error("The model that reads aloud is gone. Pick another one in Settings.");
     const rest = assignVoices(ids.filter((id) => !cast[id]), goodVoices(model.voices.map((v) => v.id)), Object.values(cast).map((v) => v.voice));
@@ -76,26 +77,43 @@ export const keyOf = (ref: VoiceRef, text: string) =>
 const store = globalThis as unknown as { arenaClips?: Map<string, Promise<Clip>> };
 const making: Map<string, Promise<Clip>> = (store.arenaClips ??= new Map());
 
-export async function makeClip(chat: Conversation, message: Message, ref: VoiceRef, settings: Settings): Promise<Clip> {
+// With a `signal` it's patient with a service that's busy, until that's aborted
+export async function makeClip(chat: Conversation, message: Message, ref: VoiceRef, settings: Settings, signal?: AbortSignal): Promise<Clip> {
   const text = cleanForSpeech(message.content);
   const voiceKey = keyOf(ref, text);
   const id = `${message.id}:${voiceKey}`;
-  let clip = making.get(id);
-  if (!clip) {
-    clip = make(chat, message, ref, text, voiceKey, settings).finally(() => making.delete(id));
-    making.set(id, clip);
+  const going = making.get(id);
+  if (going) {
+    return going.catch((error) => {
+      if (!signal || signal.aborted) throw error;
+      return makeClip(chat, message, ref, settings, signal); // whoever asked first was less patient
+    });
   }
+  const clip = make(chat, message, ref, text, voiceKey, settings, signal).finally(() => making.delete(id));
+  making.set(id, clip);
   return clip;
 }
 
-async function make(chat: Conversation, message: Message, ref: VoiceRef, text: string, voiceKey: string, settings: Settings): Promise<Clip> {
+const isThere = async (messageId: string) => (await prisma.message.count({ where: { id: messageId } })) > 0;
+const messageGone = () => new SpeechRefused("That message is gone", 404);
+
+async function make(
+  chat: Conversation, message: Message, ref: VoiceRef, text: string, voiceKey: string, settings: Settings, signal?: AbortSignal
+): Promise<Clip> {
   const where = { messageId_voiceKey: { messageId: message.id, voiceKey } };
   const before = await prisma.clip.findUnique({ where });
   if (before && existsSync(clipFile(before.id))) return before;
-  const model = (await modelsOf(ref.engine, settings)).find((m) => m.id === ref.model);
+  const model = (await stubbornly(() => modelsOf(ref.engine, settings), signal)).find((m) => m.id === ref.model);
   await checkBudget(chat, priceFor(model, text.length) ?? 0);
+  if (!(await isThere(message.id))) throw messageGone();
 
-  const { pcm, costUsd } = await voiceOver(ref, text, settings);
+  // Paid for, with no clip to show for it. The chat may be gone as well.
+  const payAnyway = (costUsd: number | null) =>
+    costUsd ? prisma.conversation.updateMany({ where: { id: chat.id }, data: { sideCostUsd: { increment: costUsd } } }) : null;
+  const { pcm, costUsd } = await voiceOver(ref, text, settings, signal).catch(async (error) => {
+    if (error instanceof BrokeOff) await payAnyway(error.costUsd);
+    throw error;
+  });
   const id = before?.id ?? randomUUID();
   await mkdir(FOLDER, { recursive: true });
   // In one go, so nobody ever gets half a file
@@ -109,8 +127,9 @@ async function make(chat: Conversation, message: Message, ref: VoiceRef, text: s
   try {
     return await prisma.clip.upsert({ where, create: { id, messageId: message.id, voiceKey, ...made }, update: made });
   } catch (error) {
-    await rm(clipFile(id), { force: true }); // the message was deleted meanwhile
-    throw error;
+    await rm(clipFile(id), { force: true });
+    await payAnyway(costUsd);
+    throw (await isThere(message.id)) ? error : messageGone(); // deleted meanwhile
   }
 }
 

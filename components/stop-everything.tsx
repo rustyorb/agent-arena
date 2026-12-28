@@ -15,6 +15,7 @@ const doing = ({ what, startAt }: Going) => ({
   judging: 'Judging',
   waiting: 'Waiting for a key',
   recording: 'Making a podcast',
+  measuring: 'Reading along',
   scheduled: startAt ? `Starts ${startTime(startAt, 'short')}` : 'Due to start',
 })[what]
 
@@ -24,6 +25,7 @@ const was = ({ what, startAt }: Going) => ({
   judging: 'was being judged',
   waiting: 'was waiting for a key',
   recording: 'was being made into a podcast',
+  measuring: 'was being read for its Dynamics page',
   scheduled: startAt ? `was to start ${startTime(startAt, 'long')}` : 'was due to start',
 })[what]
 

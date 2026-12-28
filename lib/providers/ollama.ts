@@ -58,6 +58,7 @@ export const ollama: AIProvider = {
       stream: true,
     };
 
+    let final = false; // some go on asking when they can't have any more
     for (let step = 1; ; step++) {
       const res = await postJson(this.name, `${this.baseUrl}/api/chat`, {}, body, {
         signal: config.signal,
@@ -91,11 +92,12 @@ export const ollama: AIProvider = {
         }
       }
       const calls = message.tool_calls;
-      if (!calls.length || !toolbox) return;
+      if (!calls.length || !toolbox || final) return;
       if (message.content.trim()) yield { type: "aside" };
 
       const { results, last } = yield* toolbox.run(calls.map((c) => ({ name: c.function.name, args: c.function.arguments })), step, config.signal);
       body.messages = [...body.messages, message, ...calls.map((c, i) => ({ role: "tool", tool_name: c.function.name, content: results[i].text }))];
+      final = last;
       // It has no way to forbid tools, other than not having any
       if (last) delete body.tools;
     }

@@ -46,6 +46,7 @@ export async function* streamCompletions(
     ...(able && tools.length && { tools }),
   };
 
+  let final = false; // some go on asking when they can't have any more
   for (let step = 1; ; step++) {
     const res = await postJson(name, `${baseUrl}/chat/completions`, headers, body, {
       signal: config.signal,
@@ -71,11 +72,12 @@ export async function* streamCompletions(
     else if (step === 1 && config.webSearch && !body.tools.some(isSearch)) yield noWebSearch;
 
     const { message, calls } = yield* readAnswer(name, res);
-    if (!calls.length || !toolbox) return;
+    if (!calls.length || !toolbox || final) return;
     if (message.content?.trim()) yield { type: "aside" };
 
     const { results, last } = yield* toolbox.run(calls.map((c) => ({ name: c.function.name, args: parseArgs(c.function.arguments) })), step, config.signal);
     body.messages = [...body.messages, message, ...calls.map((c, i) => ({ role: "tool", tool_call_id: c.id, content: results[i].text }))];
+    final = last;
     if (last) {
       // LM Studio only stops asking when there's nothing to ask with
       if (dropsTools) delete body.tools;

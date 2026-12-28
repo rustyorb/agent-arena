@@ -33,16 +33,17 @@ interface Job {
 const store = globalThis as unknown as { arenaPodcasts?: Map<string, Job> };
 const jobs: Map<string, Job> = (store.arenaPodcasts ??= new Map());
 
+const NOTHING = "Nobody has said anything that can be read aloud yet";
+
 async function plan(id: string, choice: SpeechChoice | null, settings: Settings) {
   const chat = await prisma.conversation.findUnique({
     where: { id }, include: { messages: { orderBy: { createdAt: "asc" }, include: { clips: true } } },
   });
   if (!chat) throw new SpeechRefused("Conversation not found", 404);
-  const cast = await castVoices(chat, choice, settings);
+  const said = chat.messages.map((m) => ({ ...m, text: cleanForSpeech(m.content) })).filter((m) => m.text);
+  const cast = await castVoices(chat, said.map((m) => m.personaId), choice, settings);
   const lines: Line[] = [];
-  for (const { clips, ...message } of chat.messages) {
-    const text = cleanForSpeech(message.content);
-    if (!text) continue;
+  for (const { clips, text, ...message } of said) {
     const ref = cast[message.personaId];
     if (!ref) throw new SpeechRefused("Choose who reads aloud in Settings first. A browser’s own voices can’t be recorded.", 400);
     const clip = await ready(clips, ref, text);
@@ -53,7 +54,7 @@ async function plan(id: string, choice: SpeechChoice | null, settings: Settings)
       costUsd: clip ? 0 : priceFor(model, text.length),
     });
   }
-  if (lines.length === 0) throw new SpeechRefused("Nobody has said anything that can be read aloud yet", 400);
+  if (lines.length === 0) throw new SpeechRefused(NOTHING, 400);
   return { chat, lines };
 }
 
@@ -61,6 +62,7 @@ export async function quotePodcast(id: string, choice: SpeechChoice | null, sett
   const { chat, lines } = await plan(id, choice, settings);
   const costUsd = lines.reduce((n, l) => n + (l.costUsd ?? 0), 0);
   const refusal = await checkBudget(chat, costUsd).then(() => null, (error: Error) => error.message);
+  const job = jobs.get(id);
   return {
     lines: lines.length,
     ready: lines.filter((l) => l.clip).length,
@@ -68,6 +70,7 @@ export async function quotePodcast(id: string, choice: SpeechChoice | null, sett
     costUsd,
     unpriced: lines.filter((l) => l.costUsd === null).length,
     refusal,
+    made: job?.state.status === "ready" && job.parts.length === lines.length && job.parts.every((p, i) => p.clip === lines[i].clip?.id),
   };
 }
 
@@ -76,6 +79,9 @@ export async function startPodcast(id: string, choice: SpeechChoice | null, sett
   if (going?.state.status === "making") return going.state;
   const { chat, lines } = await plan(id, choice, settings);
   await checkBudget(chat, lines.reduce((n, l) => n + (l.costUsd ?? 0), 0));
+  // Started twice at once: from here to jobs.set nothing waits, so only one gets through
+  const other = jobs.get(id);
+  if (other?.state.status === "making") return other.state;
   const job: Job = {
     state: { status: "making", done: 0, total: lines.length, error: null },
     title: chat.title,
@@ -108,41 +114,30 @@ export function cancelPodcast(id: string) {
 const AT_ONCE = 3;
 
 async function make(job: Job, chat: Conversation, lines: Line[], settings: Settings) {
+  const clips: Array<Clip | null> = [];
   const waiting = lines.entries();
   const work = async () => {
     for (const [i, line] of waiting) {
-      const clip = line.clip ?? (await stubbornly(() => makeClip(chat, line.message, line.ref, settings), job.abort.signal));
+      clips[i] = line.clip ?? (await makeClip(chat, line.message, line.ref, settings, job.abort.signal).catch((error) => {
+        if (error instanceof SpeechRefused && error.status === 404) return null; // deleted meanwhile
+        throw error;
+      }));
       job.abort.signal.throwIfAborted();
-      job.parts[i] = { clip: clip.id, pause: i === 0 ? 0 : pauseBetween(lines[i - 1].message, line.message) };
-      job.state = { ...job.state, done: job.state.done + 1 };
+      if (clips[i]) job.state = { ...job.state, done: job.state.done + 1 };
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, work));
-  job.state = { ...job.state, status: "ready" };
+  // Lines that were read already can have been deleted since, and their sound with them
+  const left = new Set((await prisma.message.findMany({ where: { conversationId: chat.id }, select: { id: true } })).map((m) => m.id));
+  const read = lines.flatMap(({ message }, i) => (clips[i] && left.has(message.id) ? [{ message, clip: clips[i].id }] : []));
+  if (read.length === 0) throw new SpeechRefused(NOTHING, 400);
+  job.parts = read.map(({ message, clip }, i) => ({ clip, pause: i === 0 ? 0 : pauseBetween(read[i - 1].message, message) }));
+  job.state = { ...job.state, done: read.length, total: read.length, status: "ready" };
 }
 
 // The narrator and the judge step in from outside, which takes a moment longer
 const pauseBetween = (a: Message, b: Message) =>
   [a, b].some((m) => m.isJudge || m.personaId === NARRATOR_ID) ? 0.8 : 0.4;
-
-const RETRY_AFTER = [3, 10, 30];
-
-// One busy moment at the vendor shouldn't lose an hour of recording
-async function stubbornly<T>(what: () => Promise<T>, signal: AbortSignal): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await what();
-    } catch (error) {
-      const passing = /\b(429|5\d\d)\b|fetch failed|timeout|ECONN|terminated/i.test((error as Error).message);
-      if (!passing || attempt === RETRY_AFTER.length) throw error;
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, RETRY_AFTER[attempt] * 1000);
-        signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
-      });
-      signal.throwIfAborted();
-    }
-  }
-}
 
 async function ready(clips: Clip[], ref: VoiceRef, text: string) {
   const clip = clips.find((c) => c.voiceKey === keyOf(ref, text));

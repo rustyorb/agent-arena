@@ -6,8 +6,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Client, SSEClientTransport, StreamableHTTPClientTransport, type Tool as McpTool } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  Client, ProtocolError, SdkError, SdkErrorCode, SdkHttpError, SSEClientTransport, StreamableHTTPClientTransport, type Tool as McpTool,
+} from "@modelcontextprotocol/client";
+import { DEFAULT_INHERITED_ENV_VARS, StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 // The shape Claude uses, plus `allow`
 export interface McpEntry {
@@ -28,9 +30,11 @@ export interface McpServer {
   call(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string>;
 }
 
-// Read again each time, so changes count from the next turn
+const listFile = () => process.env.ARENA_MCP || join(/* turbopackIgnore: true */ process.cwd(), "mcp.json");
+
+// Read again each time, so changes count without a restart
 export function mcpServers(): { servers: Record<string, McpEntry>; problem?: string } {
-  const file = process.env.ARENA_MCP || join(/* turbopackIgnore: true */ process.cwd(), "mcp.json");
+  const file = listFile();
   if (!existsSync(file)) return { servers: {} };
   try {
     const all = Object.entries<McpEntry>(JSON.parse(readFileSync(file, "utf8")).mcpServers ?? {});
@@ -44,6 +48,14 @@ export function mcpServers(): { servers: Record<string, McpEntry>; problem?: str
   } catch {
     return { servers: {}, problem: "The list of servers can't be read. Check it for a missing comma or bracket." };
   }
+}
+
+// The variables the list refers to, other than the ones every program gets. Read
+// as plain text, so they're known even when there's a mistake in it. In capitals:
+// to Windows it's all the same.
+export function listedVariables(): string[] {
+  const text = existsSync(listFile()) ? readFileSync(listFile(), "utf8") : "";
+  return [...text.matchAll(/\$\{(\w+)\}/g)].map((m) => m[1].toUpperCase()).filter((name) => !DEFAULT_INHERITED_ENV_VARS.includes(name));
 }
 
 // Fills in ${NAME} from the environment, so keys can stay in .env
@@ -62,6 +74,7 @@ interface Connection {
   entry: string;
   ready: Promise<{ client: Client; tools: McpTool[] }>;
   close(now?: boolean): void; // `now` when there's no time to wait for anything
+  letGo(): void; // the next one to ask gets a new connection
   idle?: NodeJS.Timeout;
 }
 
@@ -95,6 +108,11 @@ function connect(name: string, entry: McpEntry): Connection {
     if (WINDOWS && pid) (now ? spawnSync : spawn)("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true });
     client.close().catch(() => {});
   };
+  const letGo = () => {
+    forget();
+    // Somebody else may still be waiting for an answer on this one
+    setTimeout(close, CONNECT_WITHIN).unref();
+  };
   const open = async () => {
     if (entry.url) {
       const url = new URL(fill(entry.url));
@@ -119,7 +137,7 @@ function connect(name: string, entry: McpEntry): Connection {
     return { client, tools: tools.sort((a, b) => a.name.localeCompare(b.name)) };
   };
 
-  const connection: Connection = { entry: JSON.stringify(entry), close, ready: undefined! };
+  const connection: Connection = { entry: JSON.stringify(entry), close, letGo, ready: undefined! };
   client.onclose = () => close();
   connection.ready = open().catch((error) => {
     close();
@@ -130,8 +148,12 @@ function connect(name: string, entry: McpEntry): Connection {
   return connection;
 }
 
-// Gets a server ready for a turn, connecting if need be
-export async function openServer(name: string, signal?: AbortSignal): Promise<McpServer> {
+// These names end up in the settings of other programs, where a quote or a comma
+// means something. Servers are asked to keep them this plain anyway.
+const PLAIN_NAME = /^[\w./-]{1,128}$/;
+
+// Finds the connection to a server, or makes one
+async function reach(name: string, signal?: AbortSignal) {
   const { servers, problem } = mcpServers();
   const entry = servers[name];
   if (!entry) throw new Error(problem ?? "it isn't in the list of servers any more");
@@ -140,23 +162,52 @@ export async function openServer(name: string, signal?: AbortSignal): Promise<Mc
   if (all.get(name) && all.get(name)!.entry !== JSON.stringify(entry)) all.get(name)!.close();
   if (!all.has(name)) all.set(name, connect(name, entry));
   const connection = all.get(name)!;
-  const keepOpen = () => {
-    clearTimeout(connection.idle);
-    connection.idle = setTimeout(() => connection.close(), IDLE);
-    connection.idle.unref();
-  };
-  keepOpen();
+  clearTimeout(connection.idle);
+  connection.idle = setTimeout(() => connection.close(), IDLE);
+  connection.idle.unref();
   signal?.throwIfAborted();
   const { client, tools } = await Promise.race([connection.ready, aborted(signal)]);
+  const offered = tools.filter((t) => PLAIN_NAME.test(t.name) && (entry.allow ? entry.allow.includes(t.name) : t.annotations?.readOnlyHint === true));
+  return { entry, connection, client, tools: offered };
+}
 
+// Whether a call failed before it got to the tool. A server that has restarted
+// doesn't know our session any more.
+function neverRan(error: unknown): boolean {
+  if (SdkError.isInstance(error) && error.code === SdkErrorCode.NotConnected) return true;
+  const { message } = error as Error;
+  // Over sse the status is only in the words
+  const status = SdkHttpError.isInstance(error) ? error.status : Number(message.match(/\(HTTP (\d+)\)/)?.[1]);
+  return status === 404 || (status === 400 && /session|not initialized/i.test(message));
+}
+
+// Looks the connection up again for each call: it may have closed since the turn
+// began, or the server may have restarted
+async function ask(name: string, tool: string, args: Record<string, unknown>, signal: AbortSignal, again = true) {
+  const { entry, connection, client, tools } = await reach(name, signal);
+  if (!tools.some((t) => t.name === tool)) throw new Error("That tool isn't there any more.");
+  try {
+    return await client.callTool({ name: tool, arguments: args }, { signal, timeout: CONNECT_WITHIN });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    const answered = ProtocolError.isInstance(error) || (SdkError.isInstance(error) && error.code === SdkErrorCode.RequestTimeout);
+    if (entry.url && !answered) connection.letGo();
+    // `allow` may list tools that change things, so nothing runs twice
+    if (!again || !neverRan(error)) throw error;
+  }
+  return ask(name, tool, args, signal, false);
+}
+
+// Gets a server ready for a turn, connecting if need be
+export async function openServer(name: string, signal?: AbortSignal): Promise<McpServer> {
+  const { entry, client, tools } = await reach(name, signal);
   return {
     name,
     entry,
-    tools: tools.filter((t) => (entry.allow ? entry.allow.includes(t.name) : t.annotations?.readOnlyHint === true)),
+    tools,
     instructions: client.getInstructions()?.trim().slice(0, 2000) || undefined,
     async call(tool, args, signal) {
-      keepOpen();
-      const result = await client.callTool({ name: tool, arguments: args }, { signal, timeout: CONNECT_WITHIN });
+      const result = await ask(name, tool, args, signal);
       const text = wordsOf(result);
       if (result.isError) throw new Error(text || "The tool failed.");
       return text || "It came back empty.";

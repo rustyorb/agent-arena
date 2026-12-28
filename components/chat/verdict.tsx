@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import { Check, CircleHelp, X } from 'lucide-react'
 import { seatClass } from '@/components/chat/face'
+import { siteOf } from '@/lib/sources'
 import type { CastMember } from '@/lib/use-arena'
 import { cn } from '@/lib/utils'
 import { MARKS, RESULTS, type Verdict } from '@/lib/verdict'
@@ -53,7 +54,7 @@ export function VerdictCard({ verdict, cast }: { verdict: Verdict; cast: CastMem
                 <span className="mt-0.5 shrink-0">{ICON[c.result]}</span>
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {nameTag(c.name)}: {c.claim.replace(/[.!?\s]+$/, '')}. <span className="text-foreground">{RESULTS[c.result]}.</span>{' '}
-                  {c.url && <a href={c.url} target="_blank" rel="noreferrer nofollow" className="underline underline-offset-2 hover:text-foreground">{c.title}</a>}
+                  {c.url && <a href={c.url} target="_blank" rel="noreferrer nofollow" className="underline underline-offset-2 hover:text-foreground">{c.title || siteOf(c.url)}</a>}
                 </span>
               </li>
             ))}

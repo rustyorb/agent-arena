@@ -27,7 +27,8 @@ export interface Part {
   text: string;
   words: number;
   kind: "new" | "own" | "echo";
-  alike?: number; // to the closest earlier sentence
+  // Of a repeat: who said it first, and how alike the two are
+  alike?: number;
   from?: { id: string; personaId: string; name: string; text: string };
 }
 
@@ -70,36 +71,55 @@ const IN_CIRCLES = 0.25;
 
 const average = (ns: number[]) => ns.reduce((a, b) => a + b, 0) / ns.length;
 
+export interface Compared {
+  key: string; // all that `parts` depends on, apart from what was said before
+  parts: Part[] | null;
+}
+
+// Finds what had been said before, message by message. This is the slow part:
+// every sentence is held against the last 200. Only earlier ones count, so what
+// came out last time, `known`, holds up to the first message that changed.
 // `threshold`: how alike two sentences have to be to say the same thing. Null
 // when there's no model that can tell.
-export function dynamicsOf(said: Said[], threshold: number | null, sameText: (whole: string, part: string) => boolean): Dynamics {
-  const history: Array<{ of: Said; text: string; vector: Float32Array }> = [];
+export function compare(said: Said[], threshold: number | null, known: Compared[] = []): Compared[] {
+  const history: Array<{ of: Said; text: string; vector: Float32Array }> = []; // oldest first
+  let same = true;
+  return said.map((m, i) => {
+    const key = JSON.stringify([threshold, m.id, m.personaId, m.name, m.sentences?.map((s) => s.text)]);
+    same &&= known[i]?.key === key;
+    const parts = same ? known[i].parts
+      : threshold !== null && m.sentences
+      ? m.sentences.map(({ text, words, vector }): Part => {
+          for (const h of history) {
+            const alike = likeness(vector, h.vector);
+            if (alike < threshold) continue;
+            // The first to say it, not the closest: whoever makes their own
+            // point again isn't repeating the person who answered it
+            const from = { id: h.of.id, personaId: h.of.personaId, name: h.of.name, text: h.text };
+            return { text, words, kind: h.of.personaId === m.personaId ? "own" : "echo", alike, from };
+          }
+          return { text, words, kind: "new" };
+        })
+      : null;
+    history.push(...(m.sentences ?? []).map(({ text, vector }) => ({ of: m, text, vector })));
+    history.splice(0, history.length - HISTORY);
+    return { key, parts };
+  });
+}
+
+// `compared`: what compare() found for the same messages. `members`: who is in
+// the chat now. Whoever left counts up to their last turn.
+export function dynamicsOf(said: Said[], compared: Compared[], members: string[], sameText: (whole: string, part: string) => boolean): Dynamics {
+  const lastTurn = new Map(said.filter((m) => m.counts).map((m, i) => [m.personaId, i]));
+  const there = (id: string, turn: number) => members.includes(id) || lastTurn.get(id)! >= turn;
   const stances = new Map<string, number[]>(); // everything each person held, in order
   let agreement: Dynamics["agreement"] = null;
   let opened = false;
 
   const turns: Turn[] = [];
-  for (const m of said) {
-    const parts = threshold !== null && m.sentences
-      ? m.sentences.map(({ text, words, vector }): Part => {
-          let best = -1;
-          let from: (typeof history)[number] | undefined;
-          for (const h of history) {
-            const alike = likeness(vector, h.vector);
-            if (alike > best) [best, from] = [alike, h];
-          }
-          if (!from) return { text, words, kind: "new" };
-          return {
-            text, words,
-            kind: best < threshold ? "new" : from.of.personaId === m.personaId ? "own" : "echo",
-            alike: best,
-            from: { id: from.of.id, personaId: from.of.personaId, name: from.of.name, text: from.text },
-          };
-        })
-      : null;
-    history.push(...(m.sentences ?? []).map(({ text, vector }) => ({ of: m, text, vector })));
-    history.splice(0, history.length - HISTORY);
+  for (const [i, m] of said.entries()) {
     if (!m.counts) continue;
+    const { parts } = compared[i];
 
     const own = stances.get(m.personaId) ?? [];
     const before = own.at(-1);
@@ -114,7 +134,7 @@ export function dynamicsOf(said: Said[], threshold: number | null, sameText: (wh
     const accepted = reply === "accepts_all" ? 2 : reply === "accepts_part" ? 1 : 0;
     const moved = stance !== null && before !== undefined ? stance - before : 0;
 
-    const now = [...stances.values()].map((s) => s.at(-1)!);
+    const now = [...stances].filter(([id]) => !opened || there(id, turns.length)).map(([, s]) => s.at(-1)!);
     const together = now.length > 1 ? agreementOf(now) : null;
     if (together !== null) {
       if (!agreement || !opened) agreement = { from: together, to: together, fromTurn: turns.length };
@@ -162,9 +182,10 @@ export function dynamicsOf(said: Said[], threshold: number | null, sameText: (wh
   });
 
   // Two whole rounds of hardly anything new, and not the first two
-  const lately = turns.slice(-2 * ids.length).flatMap((t) => t.parts ?? []);
+  const round = ids.filter((id) => there(id, turns.length - 2 * ids.length)).length;
+  const lately = turns.slice(-2 * round).flatMap((t) => t.parts ?? []);
   const fresh = lately.filter((p) => p.kind === "new").reduce((n, p) => n + p.words, 0) / lately.reduce((n, p) => n + p.words, 0);
-  const circles = ids.length > 1 && turns.length >= 3 * ids.length && fresh < IN_CIRCLES ? fresh : null;
+  const circles = round > 1 && turns.length >= 3 * round && fresh < IN_CIRCLES ? fresh : null;
 
   return { turns, agreement, people, echoes, circles };
 }

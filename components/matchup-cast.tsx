@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import type { ConnectedProvider } from '@/lib/connected-models'
 import type { LocalServers } from '@/lib/local-models'
 import type { Matchup } from '@/lib/matchups'
-import { mix, Pick } from '@/lib/pick-models'
+import { mix, Pick, pickCustom } from '@/lib/pick-models'
 
 // Who runs on what in a ready-made group, before it starts. Everybody gets a
 // different model as far as there are enough.
@@ -25,7 +25,7 @@ export function MatchupCast({ matchup, providers, cloud, servers, busy, onStart,
   const people = [...matchup.personas, ...(matchup.judge ? [matchup.judge] : [])]
   const [round, setRound] = useState(0)
   const [changed, setChanged] = useState<Record<number, Pick>>({})
-  const choices = mix(cloud, servers)
+  const choices = mix(cloud, servers, pickCustom(providers))
   const picks = people.map((_, i) => changed[i] ?? choices[(i + round) % choices.length])
 
   return (

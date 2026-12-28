@@ -98,8 +98,9 @@ export const postJson = async (url: string, body: unknown, method = 'POST') => {
 
 // Everything a conversation screen can do, with no opinion on how it looks.
 // The server drives the chat; this watches, and passes on what the user wants.
-// A replay reads aloud what it shows, not what's being said meanwhile.
-export function useArena(id: string, { replay = false } = {}) {
+// A replay reads aloud what it shows, not what's being said meanwhile. A quiet
+// one never makes a sound, and leaves whoever is reading elsewhere alone.
+export function useArena(id: string, { replay = false, quiet = false } = {}) {
   const { toast } = useToast()
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [people, setPeople] = useState<CastMember[]>([])
@@ -224,6 +225,7 @@ export function useArena(id: string, { replay = false } = {}) {
   }, [id, gone])
 
   const onMount = useEffectEvent(() => {
+    if (quiet) return
     initVoices()
     const on = localStorage.getItem('agent-arena-voice') === 'on'
     setVoiceOn(on)
@@ -315,7 +317,7 @@ export function useArena(id: string, { replay = false } = {}) {
     talking: Boolean(live || run?.judging), // somebody has the floor right now
     going: status === 'running' || status === 'pausing',
     turns: spokenTurns(messages),
-    scoreboard: conversation?.judgeId ? readScoreboard(conversation.scores) : null,
+    scoreboard: conversation?.judgeId ? readScoreboard(conversation.scores, messages) : null,
     send,
     people,
     say,

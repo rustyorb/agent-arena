@@ -14,6 +14,10 @@ const BARE = String.raw`(https?:\/\/[^\s()<>"'\[\]]*[^\s()<>"'\[\].,;:!?])`;
 // Some models write 【1†source】
 const NUMBERS = String.raw`[\[【](\d{1,2}(?:\s*[,;]\s*\d{1,2})*)(?:†[^\]】\n]*)?[\]】]`;
 
+// Code has brackets and addresses of its own. A block that's still being
+// written has no end yet.
+const CODE = "```[^]*?(?:```|$)|``[^\n]*?``|`[^`\n]+`";
+
 // OpenAI signs the links it gives out
 const unsigned = (url: string) => url.replace(/[?&]utm_source=openai$/, "");
 
@@ -53,7 +57,7 @@ export class Pages {
       return `[${sources.indexOf(page.source) + 1}]`;
     };
     const content = text
-      .replace(new RegExp(`${LINK}|${BARE}|${NUMBERS}`, "g"), (whole, label, link, bare, numbers) => {
+      .replace(new RegExp(`${LINK}|${BARE}|${NUMBERS}|${CODE}`, "g"), (whole, label, link, bare, numbers) => {
         if (numbers) {
           const named = numbers.split(/[,;]/).map((n: string) => numbered[Number(n) - 1]?.url);
           // A number that isn't one of theirs would end up pointing at the wrong page
@@ -64,7 +68,7 @@ export class Pages {
         // Words that are part of the sentence stay
         return !label || /^\[?\d+\]?$|^[\w-]+(\.[\w-]+)+(\/\S*)?$|^https?:/.test(label) ? n : `${label} ${n}`;
       })
-      .replace(/\((\[\d+\](?:[,\s]*\[\d+\])*)\)/g, "$1");
+      .replace(new RegExp(String.raw`\((\[\d+\](?:[,\s]*\[\d+\])*)\)|${CODE}`, "g"), (whole, cites) => cites ?? whole);
     for (const { source, cited } of this.found.values()) if (cited && !sources.includes(source)) sources.push(source);
     return { content: sources.length ? content : text, sources };
   }
@@ -76,9 +80,9 @@ export type Piece = { text: string } | { cite: number } | { label: string; url: 
 export function pieces(text: string, sources: Source[]): Piece[] {
   const out: Piece[] = [];
   let end = 0;
-  for (const m of text.matchAll(new RegExp(`${LINK}|${BARE}|\\[(\\d{1,2})\\]`, "g"))) {
+  for (const m of text.matchAll(new RegExp(`${LINK}|${BARE}|\\[(\\d{1,2})\\]|${CODE}`, "g"))) {
     const [whole, label, link, bare, n] = m;
-    if (n && !sources[Number(n) - 1]) continue;
+    if (n ? !sources[Number(n) - 1] : !link && !bare) continue;
     out.push({ text: text.slice(end, m.index) }, n ? { cite: Number(n) } : { label: label || siteOf(link ?? bare), url: link ?? bare });
     end = m.index + whole.length;
   }
@@ -112,5 +116,5 @@ export function asHeard(message: Sourced, withQuotes = false): string {
 // start making them up.
 export function asSaid(message: Sourced): string {
   const count = readList<Source>(message.sources).length;
-  return count ? message.content.replace(/ ?\[(\d{1,2})\]/g, (whole, n) => (Number(n) <= count ? "" : whole)) : message.content;
+  return count ? message.content.replace(new RegExp(String.raw` ?\[(\d{1,2})\]|${CODE}`, "g"), (whole, n) => (Number(n) <= count ? "" : whole)) : message.content;
 }

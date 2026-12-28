@@ -4,7 +4,7 @@
 import { NoAnswer } from "@/lib/ask-json";
 import { ConductorSettings, resolveConductor } from "@/lib/conductor";
 import { prisma } from "@/lib/db";
-import { Dynamics, dynamicsOf, Label } from "@/lib/dynamics";
+import { compare, Compared, Dynamics, dynamicsOf, Label } from "@/lib/dynamics";
 import { calibrate, embed, pack, unpack } from "@/lib/embed";
 import { contains, findProposition, label, labellings } from "@/lib/labels";
 import { HUMAN_ID, isOutsider } from "@/lib/outsiders";
@@ -25,11 +25,15 @@ export interface Access {
 interface Reader {
   busy: boolean;
   again: boolean; // something changed meanwhile
+  abort?: AbortController; // of what it's doing now
   tries: Map<string, number>; // failed attempts, by what was asked
+  failed: Set<string>; // what failed since something last worked
   trouble: { labels?: string; sentences?: string };
+  compared: { by: string | null; parts: Compared[] }; // so it isn't worked out again for every new label
 }
 
 const TRIES = 3;
+const GIVE_UP = 3; // failures in a row
 const LABELS_AT_ONCE = 4; // a local server takes them one by one anyway
 const EMBED_AT_ONCE = 16; // messages
 
@@ -39,8 +43,19 @@ const readers = (store.arenaReaders ??= new Map());
 
 function reader(id: string): Reader {
   let r = readers.get(id);
-  if (!r) readers.set(id, (r = { busy: false, again: false, tries: new Map(), trouble: {} }));
+  if (!r) readers.set(id, (r = { busy: false, again: false, tries: new Map(), failed: new Set(), trouble: {}, compared: { by: null, parts: [] } }));
   return r;
+}
+
+// Chats being read right now, and ending it. The next change to the chat starts
+// it again.
+export const measuring = () => [...readers].filter(([, r]) => r.busy && !r.abort?.signal.aborted).map(([id]) => id);
+
+export function stopMeasuring(id: string) {
+  const r = readers.get(id);
+  if (!r?.busy) return;
+  r.again = false;
+  r.abort?.abort();
 }
 
 const load = (id: string) =>
@@ -69,15 +84,19 @@ export async function measure(id: string, access: () => Promise<Access>, tell: (
   const r = reader(id);
   if (afresh) r.tries.clear();
   r.again = true;
-  if (r.busy) return;
+  const start = !r.busy;
   r.busy = true;
+  if (afresh) tell(); // the page is waiting to hear that it started
+  if (!start) return;
   try {
     while (r.again) {
       r.again = false;
       r.trouble = {};
+      r.failed.clear();
+      const { signal } = (r.abort = new AbortController());
       const with_ = await access();
-      while (await compareSome(id, with_, r)) tell();
-      while (await labelSome(id, with_, r)) tell();
+      while (!signal.aborted && (await compareSome(id, with_, r))) tell();
+      while (!signal.aborted && (await labelSome(id, with_, r, signal))) tell();
     }
   } catch (error) {
     console.error(`Measuring ${id}:`, error);
@@ -112,7 +131,7 @@ async function compareSome(id: string, { apiUrls }: Access, r: Reader): Promise<
   }
 }
 
-async function labelSome(id: string, { apiKeys, apiUrls, conductor }: Access, r: Reader): Promise<boolean> {
+async function labelSome(id: string, { apiKeys, apiUrls, conductor }: Access, r: Reader, signal: AbortSignal): Promise<boolean> {
   const chat = await load(id);
   if (!chat?.labelModel) return false;
   const slash = chat.labelModel.indexOf("/");
@@ -132,15 +151,18 @@ async function labelSome(id: string, { apiKeys, apiUrls, conductor }: Access, r:
   const config = {
     model, temperature: 0, effort: "low" as const, maxTokens: 600,
     contextTokens: provider.requiresKey ? undefined : windowOf(providerId, model, facts, localContext),
+    signal,
   };
   const pay = async (usage: Usage[]) => {
     const { costUsd } = settle(providerId, model, usage, price);
     if (costUsd) await prisma.conversation.updateMany({ where: { id }, data: { sideCostUsd: { increment: costUsd } } });
   };
   const failed = async (what: string, error: unknown) => {
-    r.tries.set(what, (r.tries.get(what) ?? 0) + 1);
-    r.trouble.labels = (error as Error).message.slice(0, 300);
     if (error instanceof NoAnswer) await pay(error.usage);
+    if (signal.aborted) return; // stopped, so it says nothing about the model
+    r.tries.set(what, (r.tries.get(what) ?? 0) + 1);
+    r.failed.add(what);
+    r.trouble.labels = (error as Error).message.slice(0, 300);
   };
   const spent = await spentOn(id);
   const overBudget = (prompt: string) => {
@@ -155,8 +177,8 @@ async function labelSome(id: string, { apiKeys, apiUrls, conductor }: Access, r:
     try {
       const { value, usage } = await findProposition(provider, config, apiKey, chat.topic, localThinking);
       await pay(usage);
-      // Unless they wrote one themselves meanwhile
-      await prisma.conversation.updateMany({ where: { id, proposition: null }, data: { proposition: value } });
+      // Unless they wrote one themselves meanwhile, or changed the topic
+      await prisma.conversation.updateMany({ where: { id, proposition: null, topic: chat.topic }, data: { proposition: value } });
       return true;
     } catch (error) {
       await failed(chat.topic, error);
@@ -164,7 +186,12 @@ async function labelSome(id: string, { apiKeys, apiUrls, conductor }: Access, r:
     }
   }
 
-  const jobs = unlabelled(chat).filter((job) => (r.tries.get(job.basis) ?? 0) < TRIES).slice(0, isLocal(providerId) ? 1 : LABELS_AT_ONCE);
+  const tries = (job: { basis: string }) => r.tries.get(job.basis) ?? 0;
+  const todo = unlabelled(chat);
+  if (!todo.length) delete r.trouble.labels; // what failed worked after all
+  // What failed before goes last, so it can't hold up the others
+  const jobs = todo.filter((job) => tries(job) < TRIES && !r.failed.has(job.basis))
+    .sort((a, b) => tries(a) - tries(b)).slice(0, isLocal(providerId) ? 1 : LABELS_AT_ONCE);
   if (!jobs.length) return false;
   if (overBudget(jobs.flatMap((job) => job.messages).map((m) => m.content).join())) return broke();
   const done = await Promise.all(jobs.map(async (job) => {
@@ -179,9 +206,10 @@ async function labelSome(id: string, { apiKeys, apiUrls, conductor }: Access, r:
       return false;
     }
   }));
-  // When none of them worked the next ones won't either. The next turn has
+  if (done.includes(true)) r.failed.clear();
+  // After a few in a row the next ones won't work either. The next turn has
   // another go.
-  return done.includes(true);
+  return r.failed.size < GIVE_UP;
 }
 
 export interface Reading extends Dynamics {
@@ -216,8 +244,9 @@ export async function readDynamics(id: string): Promise<Reading | null> {
       sentences: texts && texts.map((text, i) => ({ text, words: countWords(text), vector: vectors![i] })),
     };
   });
+  r.compared = { by: embedModel, parts: compare(said, embedder?.threshold ?? null, r.compared.by === embedModel ? r.compared.parts : []) };
   return {
-    ...dynamicsOf(said, embedder?.threshold ?? null, contains),
+    ...dynamicsOf(said, r.compared.parts, JSON.parse(chat.personas), contains),
     labelModel, embedModel, proposition,
     busy: r.busy, waiting: labelModel ? (proposition === null ? said.filter((s) => s.counts).length : stale.size) : 0, trouble: r.trouble,
     coarse: Boolean(embedder && embedder.threshold === null), threshold: embedder?.threshold ?? null,

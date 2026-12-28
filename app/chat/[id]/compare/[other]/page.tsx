@@ -11,8 +11,8 @@ export default function ComparePage() {
 }
 
 function Both({ id, other }: { id: string; other: string }) {
-  const a = useArena(id)
-  const b = useArena(other)
+  const a = useArena(id, { quiet: true })
+  const b = useArena(other, { quiet: true })
   if (a.gone || b.gone) return <Gone />
   if (!a.conversation || !b.conversation) return <div className="flex-1" />
   return <Compare a={a} b={b} />
