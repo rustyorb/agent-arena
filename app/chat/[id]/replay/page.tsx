@@ -1,284 +1,92 @@
 'use client'
 
-// Cinematic Replay: re-watch a conversation as a typewriter-effect performance
-// with playback speed control. Pure client — no API changes.
-
-import { useState, useEffect, useRef } from 'react'
+import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { ChevronLeft, Pause, Play, RotateCcw } from 'lucide-react'
+import { Faces } from '@/components/chat/face'
+import { Marker, Thread, ThreadItem } from '@/components/chat/thread'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { Slider } from '@/components/ui/slider'
-import { Play, Pause, RotateCcw, ArrowLeft, Film } from 'lucide-react'
-import { looksLikeAsciiArt } from '@/lib/ascii-art'
+import { useArena } from '@/lib/use-arena'
 
-interface Message {
-  id: string
-  personaId: string
-  personaName: string
-  model: string
-  content: string
-  isJudge: boolean
-  createdAt: string
-}
-
-interface Conversation {
-  id: string
-  title: string
-  topic: string
-  mode: string
-  messages: Message[]
-}
-
-interface PersonaInfo {
-  id: string
-  name: string
-  avatar: string | null
-}
-
-const BASE_CHARS_PER_TICK = 2
 const TICK_MS = 30
+const CHARS_PER_TICK = 4
 
+// Re-watch a chat being typed out, at whatever speed
 export default function ReplayPage() {
-  const params = useParams()
-  const [conversation, setConversation] = useState<Conversation | null>(null)
-  const [personaMap, setPersonaMap] = useState<Record<string, PersonaInfo>>({})
-
+  const { id } = useParams<{ id: string }>()
+  const { conversation, messages, cast, judge } = useArena(id)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(1)
-  const [msgIndex, setMsgIndex] = useState(0)
-  const [charIndex, setCharIndex] = useState(0)
+  // Which message is being typed, and how much of it is out
+  const [head, setHead] = useState({ index: 0, chars: 0 })
 
-  const bottomRef = useRef<HTMLDivElement>(null)
-  const speedRef = useRef(speed)
-  speedRef.current = speed
+  const finished = messages.length > 0 && head.index >= messages.length
+  const current = messages[head.index]
 
   useEffect(() => {
-    if (!params.id) return
-    fetch(`/api/conversations/${params.id}`)
-      .then((res) => res.json())
-      .then(setConversation)
-      .catch(() => {})
-    fetch('/api/personas')
-      .then((res) => res.json())
-      .then((data: PersonaInfo[]) => {
-        const map: Record<string, PersonaInfo> = {}
-        for (const p of data) map[p.id] = p
-        setPersonaMap(map)
-      })
-      .catch(() => {})
-  }, [params.id])
-
-  const messages = conversation?.messages || []
-  const finished = msgIndex >= messages.length
-
-  // The typewriter engine
-  useEffect(() => {
-    if (!playing || finished || messages.length === 0) return
-
+    if (!playing || !current) return
     const timer = setInterval(() => {
-      setCharIndex((prevChar) => {
-        const current = messages[msgIndex]
-        if (!current) return prevChar
-        const step = Math.max(1, Math.round(BASE_CHARS_PER_TICK * speedRef.current * 2))
-        const next = prevChar + step
-        if (next >= current.content.length) {
-          // Message complete — brief beat, then advance
-          setMsgIndex((i) => i + 1)
-          return 0
-        }
-        return next
+      setHead(({ index, chars }) => {
+        const next = chars + Math.max(1, Math.round(CHARS_PER_TICK * speed))
+        return next >= current.content.length ? { index: index + 1, chars: 0 } : { index, chars: next }
       })
     }, TICK_MS)
-
     return () => clearInterval(timer)
-  }, [playing, msgIndex, finished, messages.length])
+  }, [playing, current, speed])
 
-  useEffect(() => {
-    if (finished) setPlaying(false)
-  }, [finished])
+  if (!conversation) return <div className="flex-1" />
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [charIndex, msgIndex])
-
-  const restart = () => {
-    setMsgIndex(0)
-    setCharIndex(0)
-    setPlaying(true)
+  const items: ThreadItem[] = messages.slice(0, head.index)
+  if (current && (playing || head.chars > 0)) {
+    items.push({ ...current, content: current.content.slice(0, head.chars), typing: true })
   }
-
-  if (!conversation) {
-    return (
-      <div className="flex items-center justify-center h-screen">
-        <p className="text-muted-foreground">Loading replay...</p>
-      </div>
-    )
-  }
-
-  const avatarFor = (msg: Message) => {
-    if (msg.personaId === 'human') return '👤'
-    if (msg.isJudge) return personaMap[msg.personaId]?.avatar || '⚖️'
-    return personaMap[msg.personaId]?.avatar || '🤖'
-  }
-
-  const visibleMessages = messages.slice(0, msgIndex)
-  const typingMessage = !finished ? messages[msgIndex] : null
+  const restart = () => { setHead({ index: 0, chars: 0 }); setPlaying(true) }
+  const active = playing && !finished
 
   return (
-    <div className="flex flex-col h-[calc(100vh-8rem)]">
-      {/* Header */}
-      <div className="border-b p-4">
-        <div className="flex items-center justify-between max-w-4xl mx-auto">
-          <div className="flex items-center gap-3">
-            <Link href={`/chat/${conversation.id}`}>
-              <Button variant="ghost" size="icon">
-                <ArrowLeft className="h-4 w-4" />
-              </Button>
-            </Link>
-            <div>
-              <h1 className="text-xl font-bold flex items-center gap-2">
-                <Film className="h-5 w-5" />
-                {conversation.title}
-              </h1>
-              <p className="text-sm text-muted-foreground">{conversation.topic}</p>
-            </div>
-          </div>
-          <Badge variant="outline">Replay</Badge>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-16 shrink-0 items-center gap-3 border-b bg-[--rail] px-2 md:px-4">
+        <Link href={`/chat/${id}`} aria-label="Back to the chat" className="grid h-9 w-9 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground">
+          <ChevronLeft className="h-5 w-5" />
+        </Link>
+        <Faces avatars={cast.map((p) => p.avatar)} ring="ring-[--rail]" />
+        <div className="min-w-0">
+          <h1 className="truncate font-semibold">{conversation.title}</h1>
+          <p className="text-sm text-muted-foreground">Replay</p>
         </div>
-      </div>
+      </header>
 
-      {/* Stage */}
-      <div className="flex-1 overflow-y-auto p-4">
-        <div className="max-w-4xl mx-auto space-y-4">
-          {messages.length === 0 && (
-            <p className="text-center text-muted-foreground mt-12">
-              Nothing to replay yet — this conversation has no messages.
-            </p>
-          )}
+      <Thread
+        items={items} cast={cast}
+        avatars={Object.fromEntries([...cast, ...(judge ? [judge] : [])].map((p) => [p.id, p.avatar]))}
+      >
+        {items.length === 0 && (
+          <p className="my-auto text-center text-muted-foreground">
+            {messages.length ? 'Press play to watch it unfold.' : 'Nothing to replay yet. Nobody has said anything.'}
+          </p>
+        )}
+        {finished && <Marker>That’s everything they said</Marker>}
+      </Thread>
 
-          {visibleMessages.map((msg) => (
-            <Card
-              key={msg.id}
-              className={msg.isJudge ? 'border-amber-500/60 bg-amber-500/5' : ''}
-            >
-              <CardHeader className="pb-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-2xl">{avatarFor(msg)}</span>
-                  <div>
-                    <CardTitle className="text-base">
-                      {msg.isJudge ? `⚖️ ${msg.personaName}` : msg.personaName}
-                    </CardTitle>
-                    <Badge variant="secondary" className="text-xs mt-1">
-                      {msg.model}
-                    </Badge>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <div
-                  className={
-                    looksLikeAsciiArt(msg.content)
-                      ? 'font-mono text-xs leading-tight whitespace-pre overflow-x-auto'
-                      : 'prose prose-sm max-w-none dark:prose-invert whitespace-pre-wrap'
-                  }
-                >
-                  {msg.content}
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-
-          {/* Currently typing message */}
-          {typingMessage && charIndex > 0 && (
-            <Card className={typingMessage.isJudge ? 'border-amber-500/60 bg-amber-500/5' : 'border-primary'}>
-              <CardHeader className="pb-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-2xl">{avatarFor(typingMessage)}</span>
-                  <div>
-                    <CardTitle className="text-base">
-                      {typingMessage.isJudge ? `⚖️ ${typingMessage.personaName}` : typingMessage.personaName}
-                    </CardTitle>
-                    <Badge variant="secondary" className="text-xs mt-1">
-                      {typingMessage.model}
-                    </Badge>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <div className="prose prose-sm max-w-none dark:prose-invert whitespace-pre-wrap">
-                  {typingMessage.content.slice(0, charIndex)}
-                  <span className="inline-block w-1 h-4 bg-primary ml-1 animate-pulse" />
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {finished && messages.length > 0 && (
-            <p className="text-center text-muted-foreground py-6 text-sm">
-              🎬 fin.
-            </p>
-          )}
-
-          <div ref={bottomRef} />
+      <footer className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 border-t bg-[--rail] px-4 py-3 md:px-6">
+        <Button
+          className="h-10 min-w-[118px] rounded-full" disabled={messages.length === 0}
+          onClick={() => (finished ? restart() : setPlaying((p) => !p))}
+        >
+          {finished ? <RotateCcw className="mr-2 h-4 w-4" /> : active ? <Pause className="mr-2 h-4 w-4" /> : <Play className="mr-2 h-4 w-4" />}
+          {finished ? 'Play again' : active ? 'Pause' : 'Play'}
+        </Button>
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-muted-foreground">Speed</span>
+          <Slider aria-label="Speed" value={[speed]} onValueChange={([v]) => setSpeed(v)} min={0.5} max={4} step={0.5} className="w-28" />
+          <span className="w-8 tabular-nums">{speed}×</span>
         </div>
-      </div>
-
-      {/* Playback controls */}
-      <div className="border-t p-4 bg-background">
-        <div className="max-w-4xl mx-auto">
-          <Card>
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between flex-wrap gap-3">
-                <div className="flex items-center gap-2">
-                  {finished ? (
-                    <Button onClick={restart} size="sm">
-                      <RotateCcw className="mr-2 h-4 w-4" />
-                      Replay Again
-                    </Button>
-                  ) : (
-                    <Button onClick={() => setPlaying((p) => !p)} size="sm" disabled={messages.length === 0}>
-                      {playing ? (
-                        <>
-                          <Pause className="mr-2 h-4 w-4" />
-                          Pause
-                        </>
-                      ) : (
-                        <>
-                          <Play className="mr-2 h-4 w-4" />
-                          {msgIndex === 0 && charIndex === 0 ? 'Play' : 'Resume'}
-                        </>
-                      )}
-                    </Button>
-                  )}
-
-                  <Button onClick={restart} variant="outline" size="sm" disabled={messages.length === 0}>
-                    <RotateCcw className="h-4 w-4" />
-                  </Button>
-
-                  <div className="flex items-center gap-2 ml-4 border-l pl-4">
-                    <span className="text-xs text-muted-foreground whitespace-nowrap">Speed</span>
-                    <Slider
-                      value={[speed]}
-                      onValueChange={([val]) => setSpeed(val)}
-                      min={0.5}
-                      max={4}
-                      step={0.5}
-                      className="w-28"
-                    />
-                    <span className="text-xs font-medium tabular-nums w-8">{speed}×</span>
-                  </div>
-                </div>
-
-                <div className="text-sm text-muted-foreground tabular-nums">
-                  {Math.min(msgIndex + (finished ? 0 : 1), messages.length)} / {messages.length} messages
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      </div>
+        <span className="ml-auto text-sm tabular-nums text-muted-foreground">
+          {Math.min(head.index + (finished ? 0 : 1), messages.length)} of {messages.length}
+        </span>
+      </footer>
     </div>
   )
 }

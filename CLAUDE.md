@@ -61,13 +61,12 @@ Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena
 
 | Route | Description |
 |---|---|
-| `/` | Landing page |
+| `/`, `/chat` | Getting-started steps next to the conversation list (on a phone, just the list) |
 | `/settings` | Provider API key configuration with test/validate UI |
 | `/personas` | Persona list and management |
-| `/chat` | Conversation list |
 | `/chat/new` | Create conversation (select personas, topic, mode, optional AI judge) + Instant Matchups (one-click preset arenas from `lib/matchups.ts`) |
-| `/chat/[id]` | Active chat with streaming, auto-continue, human injection, export, stats panel, Whisper Mode, Voice Mode toggle, live judge scoreboard, and Final Verdict |
-| `/chat/[id]/replay` | Cinematic Replay — typewriter-effect playback of a finished conversation with speed control |
+| `/chat/[id]` | The group chat: streaming turns, auto-continue, joining in, members panel with whispers and scores, judge verdicts, read-aloud, statistics, export |
+| `/chat/[id]/replay` | The same thread typed out again, with speed control |
 
 ### Database (SQLite via Prisma)
 
@@ -77,13 +76,21 @@ Schema at `prisma/schema.prisma` with 4 models: `Persona`, `Conversation`, `Mess
 
 ### UI
 
-shadcn/ui (new-york style) with Radix primitives. Components live in `components/ui/`. Theme toggle (dark/light) via `ThemeProvider` in `lib/theme-context.tsx`, managed through `components/navbar.tsx`. Path alias `@/*` maps to project root.
+The app is a group chat. `components/app-frame.tsx` puts every page in a messenger layout: conversation list left (`components/sidebar.tsx`), the open page right. On a phone it shows one pane at a time.
+
+- `lib/use-arena.ts`: everything a conversation can do (turns, auto-continue, judge, whisper, voice, human messages), with no styling. Fires a window event, `arena:changed`, that the sidebar listens to
+- `components/chat/thread.tsx`: the message list (bubbles, day markers, verdict cards, typing dots). Follows new text only while the reader is at the bottom. The live chat and the replay both use it
+- `components/chat/group-chat.tsx`: the live chat's header and message box
+- `components/chat/members.tsx`: members panel. Whispering happens here, per member
+- `components/chat/face.tsx`: avatars
+- `components/chat-stats.tsx`: the Statistics dialog
+
+Each member's colour comes from their place in the cast: a `seat-N` class in `globals.css` sets `--c`, and `.who`, `.face` and `.bubble` derive from it. Those rules sit outside Tailwind's layers on purpose, because the class names are built at runtime and would be purged.
+
+shadcn/ui (new-york style) with Radix primitives in `components/ui/`. Dark by default, light via `ThemeProvider` in `lib/theme-context.tsx`. Path alias `@/*` maps to project root. Noto Color Emoji is in the font stack because older Windows has no glyphs for newer emoji.
 
 ### Additional Components
 
-- `components/navbar.tsx` — Client component with navigation links + theme toggle button
-- `components/chat-stats.tsx` — Conversation analytics panel (message counts, word frequency, token estimates)
-- `components/scoreboard.tsx` — Live AI Judge scoreboard strip (totals bars, round badge, winner banner)
 - `lib/matchups.ts` — Instant Matchup presets (personas + topic + mode + optional judge per preset)
 - `lib/voice.ts` — Voice Mode: Web Speech API TTS with a deterministic per-persona voice/pitch/rate (hash of persona ID)
 - `lib/extract-json.ts` — pulls the first JSON object out of a model response (used by judge + persona-generate routes)

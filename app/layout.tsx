@@ -1,15 +1,18 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Noto_Color_Emoji, Schibsted_Grotesk } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
 import { ThemeProvider } from "@/lib/theme-context";
-import { NavBar } from "@/components/navbar";
+import { AppFrame } from "@/components/app-frame";
 
-const inter = Inter({ subsets: ["latin"] });
+const schibsted = Schibsted_Grotesk({ subsets: ["latin"], variable: "--font-text" });
+// Older Windows has no picture for newer emoji and shows an empty box. The
+// browser only downloads the slices a page uses.
+const emoji = Noto_Color_Emoji({ subsets: ["emoji"], weight: "400", variable: "--font-emoji", preload: false });
 
 export const metadata: Metadata = {
   title: "Agent Arena",
-  description: "Multi-agent AI conversation orchestrator",
+  description: "A group chat where every member is a different AI",
 };
 
 export default function RootLayout({
@@ -18,15 +21,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <body className={inter.className}>
+    <html lang="en" className={`dark ${schibsted.variable} ${emoji.variable}`} suppressHydrationWarning>
+      <body>
         <ThemeProvider>
-          <div className="min-h-screen bg-background">
-            <NavBar />
-            <main className="container mx-auto px-4 py-6">
-              {children}
-            </main>
-          </div>
+          <AppFrame>{children}</AppFrame>
           <Toaster />
         </ThemeProvider>
       </body>

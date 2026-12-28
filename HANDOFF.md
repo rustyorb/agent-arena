@@ -6,25 +6,18 @@ Three stacked branches, none merged:
 
 1. `fix/provider-apis-dec-2026` (PR #2): providers brought up to today's APIs
 2. `chore/stack-upgrade-dec-2026` (PR #3): Next 16, React 19, Prisma 7
-3. `feat/ui-redo` (draft): three candidate looks for the conversation screen
+3. `feat/ui-redo` (PR #4): the app is a group chat now, every page in a messenger layout
 
 Merge in that order.
 
-## The UI redo
+## The UI
 
-`/chat/<id>?look=stage|tracks|wall`, with a switcher top right. All three run on `lib/use-arena.ts`, which holds every behaviour and no styling.
-
-- **Stage**: one voice fills the screen, each persona in its own typeface
-- **Tracks**: lanes over time with the transcript underneath
-- **Wall**: everyone at once, the speaker becomes the red block
+Three earlier looks (Stage, Tracks, Wall) were tried and dropped for a traditional group chat. They are in commit `bba20ad` if ever wanted. CLAUDE.md, "UI", says how the new one is put together.
 
 ## Next
 
-1. A look gets picked. Delete the other two, the switcher, and their fonts and CSS.
-2. Carry it to the rest: home, conversation list, new conversation, personas, settings, replay. Those are still the old screens.
-3. Statistics (`components/chat-stats.tsx`) still uses the old colours.
-4. The remaining react-hooks lint warnings live in those old pages and go with them.
-5. After that, the plan's feature list: thinking lanes and effort, long arenas and a cost meter, CLI personas, server-side runs.
+1. The remaining react-hooks lint warnings are in the settings, personas and new-chat pages, whose markup changed but whose data loading didn't.
+2. After that, the plan's feature list: thinking lanes and effort, long arenas and a cost meter, CLI personas, server-side runs.
 
 ## Not verified live
 

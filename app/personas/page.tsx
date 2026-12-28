@@ -6,6 +6,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { Trash2 } from "lucide-react";
+import { Face } from "@/components/chat/face";
 
 const PERSONA_TEMPLATES = [
   {
@@ -147,26 +149,26 @@ export default function PersonasPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-3xl font-bold">Personas</h1>
-          <p className="text-muted-foreground">Configure AI personalities</p>
+          <h1 className="text-2xl font-bold tracking-tight">Personas</h1>
+          <p className="mt-1 text-muted-foreground">Everyone you can put in a chat</p>
         </div>
         <Link href="/personas/new">
-          <Button>+ New Persona</Button>
+          <Button>New persona</Button>
         </Link>
       </div>
 
       {/* Quick Create from Template */}
       <div className="space-y-3">
         <div>
-          <h2 className="text-xl font-semibold">Quick Create from Template</h2>
-          <p className="text-sm text-muted-foreground">Get started quickly with pre-configured personas</p>
+          <h2 className="text-lg font-semibold">Ready-made</h2>
+          <p className="text-sm text-muted-foreground">Add one as it is, edit it later</p>
         </div>
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
           {PERSONA_TEMPLATES.map((template) => (
-            <Card key={template.name} className="hover:border-primary/50 transition-colors">
+            <Card key={template.name} className="hover:border-input transition-colors">
               <CardHeader className="pb-2">
                 <div className="flex items-center gap-3">
-                  <span className="text-2xl">{template.avatar}</span>
+                  <Face avatar={template.avatar} seat={-1} />
                   <div>
                     <CardTitle className="text-base">{template.name}</CardTitle>
                     {template.position && (
@@ -183,11 +185,12 @@ export default function PersonasPage() {
                 </CardDescription>
                 <Button
                   size="sm"
+                  variant="secondary"
                   className="w-full"
                   disabled={creatingTemplate === template.name}
                   onClick={() => createFromTemplate(template)}
                 >
-                  {creatingTemplate === template.name ? "Creating..." : "Create"}
+                  {creatingTemplate === template.name ? "Adding" : "Add"}
                 </Button>
               </CardContent>
             </Card>
@@ -201,26 +204,24 @@ export default function PersonasPage() {
       ) : personas.length === 0 ? (
         <Card>
           <CardContent className="py-8 text-center">
-            <p className="text-muted-foreground">No personas yet. Create your first one!</p>
+            <p className="text-muted-foreground">No personas yet. Add a ready-made one or make your own.</p>
           </CardContent>
         </Card>
       ) : (
         <>
           <div>
-            <h2 className="text-xl font-semibold">Your Personas</h2>
-            <p className="text-sm text-muted-foreground">{personas.length} persona{personas.length !== 1 ? "s" : ""} configured</p>
+            <h2 className="text-lg font-semibold">Yours</h2>
+            <p className="text-sm text-muted-foreground">{personas.length} so far</p>
           </div>
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {personas.map((persona) => (
-              <Card key={persona.id} className="hover:border-primary/50 transition-colors">
+            {personas.map((persona, i) => (
+              <Card key={persona.id} className="hover:border-input transition-colors">
                 <CardHeader className="pb-2">
                   <div className="flex items-center gap-3">
-                    <span className="text-3xl">{persona.avatar || "🤖"}</span>
-                    <div>
+                    <Face avatar={persona.avatar} seat={i} className="h-11 w-11 text-xl" />
+                    <div className="min-w-0">
                       <CardTitle className="text-lg">{persona.name}</CardTitle>
-                      <Badge variant="secondary" className="text-xs">
-                        {persona.provider}/{persona.model}
-                      </Badge>
+                      <p className="truncate text-xs text-muted-foreground">{persona.model}</p>
                     </div>
                   </div>
                 </CardHeader>
@@ -233,11 +234,12 @@ export default function PersonasPage() {
                       <Button variant="outline" className="w-full">Edit</Button>
                     </Link>
                     <Button
-                      variant="destructive"
+                      variant="ghost"
                       size="icon"
+                      aria-label={`Delete ${persona.name}`}
                       onClick={() => deletePersona(persona.id)}
                     >
-                      🗑
+                      <Trash2 className="h-4 w-4" />
                     </Button>
                   </div>
                 </CardContent>

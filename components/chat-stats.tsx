@@ -1,8 +1,8 @@
 "use client"
 
 import { useMemo } from "react"
-import { BarChart3, MessageSquare, Type, Clock, Hash } from "lucide-react"
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card"
+import { MessageSquare, Type, Clock, Hash } from "lucide-react"
+import { seatClass } from "@/components/chat/face"
 import { Badge } from "@/components/ui/badge"
 
 interface ChatStatsProps {
@@ -31,14 +31,6 @@ const STOP_WORDS = new Set([
   "where", "why",
 ])
 
-const PERSONA_COLORS = [
-  "bg-blue-500",
-  "bg-green-500",
-  "bg-purple-500",
-  "bg-orange-500",
-  "bg-pink-500",
-  "bg-cyan-500",
-]
 
 function formatDuration(ms: number): string {
   const totalSeconds = Math.floor(ms / 1000)
@@ -121,32 +113,14 @@ export function ChatStats({ messages }: ChatStatsProps) {
   }, [messages])
 
   if (!stats) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-sm">
-            <BarChart3 className="h-4 w-4" />
-            Conversation Stats
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-sm text-muted-foreground">No messages yet.</p>
-        </CardContent>
-      </Card>
-    )
+    return <p className="text-sm text-muted-foreground">Nobody has said anything yet.</p>
   }
 
   const maxFreq = stats.topWords.length > 0 ? stats.topWords[0][1] : 1
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <BarChart3 className="h-4 w-4" />
-          Conversation Stats
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
+    <div>
+      <div className="space-y-6">
         {/* Overview stats */}
         <div className="grid grid-cols-2 gap-3">
           <div className="flex items-center gap-2">
@@ -166,7 +140,7 @@ export function ChatStats({ messages }: ChatStatsProps) {
           <div className="flex items-center gap-2">
             <Hash className="h-4 w-4 text-muted-foreground" />
             <div>
-              <p className="text-xs text-muted-foreground">Est. Tokens</p>
+              <p className="text-xs text-muted-foreground">Tokens, roughly</p>
               <p className="text-sm font-medium">{formatNumber(stats.estTokens)}</p>
             </div>
           </div>
@@ -179,9 +153,9 @@ export function ChatStats({ messages }: ChatStatsProps) {
           </div>
         </div>
 
-        {/* Messages per Persona */}
+        {/* Messages each */}
         <div>
-          <h4 className="text-xs font-medium text-muted-foreground mb-2">Messages per Persona</h4>
+          <h4 className="text-xs font-medium text-muted-foreground mb-2">Messages each</h4>
           <div className="space-y-2">
             {stats.personaMessageCounts.map(([personaId, { name, count }], idx) => (
               <div key={personaId}>
@@ -191,7 +165,7 @@ export function ChatStats({ messages }: ChatStatsProps) {
                 </div>
                 <div className="h-2 rounded-full bg-muted overflow-hidden">
                   <div
-                    className={`h-full rounded-full ${PERSONA_COLORS[idx % PERSONA_COLORS.length]}`}
+                    className={`${seatClass(idx)} h-full rounded-full bg-[--c]`}
                     style={{ width: `${(count / stats.maxMessageCount) * 100}%` }}
                   />
                 </div>
@@ -202,7 +176,7 @@ export function ChatStats({ messages }: ChatStatsProps) {
 
         {/* Average Message Length */}
         <div>
-          <h4 className="text-xs font-medium text-muted-foreground mb-2">Avg. Message Length</h4>
+          <h4 className="text-xs font-medium text-muted-foreground mb-2">Average length</h4>
           <div className="space-y-1">
             {stats.personaWordCounts.map(([personaId, { name, totalWords, count }]) => (
               <div key={personaId} className="flex justify-between text-xs">
@@ -213,10 +187,10 @@ export function ChatStats({ messages }: ChatStatsProps) {
           </div>
         </div>
 
-        {/* Top Words */}
+        {/* Most used words */}
         {stats.topWords.length > 0 && (
           <div>
-            <h4 className="text-xs font-medium text-muted-foreground mb-2">Top Words</h4>
+            <h4 className="text-xs font-medium text-muted-foreground mb-2">Most used words</h4>
             <div className="flex flex-wrap gap-2">
               {stats.topWords.map(([word, freq]) => {
                 const ratio = freq / maxFreq
@@ -235,7 +209,7 @@ export function ChatStats({ messages }: ChatStatsProps) {
             </div>
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   )
 }

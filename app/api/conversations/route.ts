@@ -4,7 +4,15 @@ import { prisma } from "@/lib/db";
 export async function GET() {
   const conversations = await prisma.conversation.findMany({
     orderBy: { createdAt: "desc" },
-    include: { _count: { select: { messages: true } } },
+    include: {
+      _count: { select: { messages: true } },
+      // Newest message, for the preview line in the conversation list
+      messages: {
+        take: 1,
+        orderBy: { createdAt: "desc" },
+        select: { personaId: true, personaName: true, content: true, createdAt: true },
+      },
+    },
   });
   return NextResponse.json(conversations);
 }

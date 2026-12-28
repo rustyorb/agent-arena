@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ArrowLeft, Save, Sparkles } from 'lucide-react'
 import Link from 'next/link'
+import { Face } from '@/components/chat/face'
 
 interface PersonaForm {
   name: string
@@ -217,8 +218,8 @@ export default function PersonaEditorPage() {
   const currentProviderModels = availableModels.find(m => m.provider === form.provider)?.models || []
 
   return (
-    <div className="container mx-auto px-4 py-8">
-      <div className="max-w-3xl mx-auto space-y-6">
+    <div>
+      <div className="max-w-3xl space-y-6">
         <div className="flex items-center gap-4">
           <Link href="/personas">
             <Button variant="ghost" size="icon">
@@ -226,24 +227,18 @@ export default function PersonaEditorPage() {
             </Button>
           </Link>
           <div>
-            <h1 className="text-3xl font-bold">
-              {isNew ? 'New Persona' : 'Edit Persona'}
+            <h1 className="text-2xl font-bold tracking-tight">
+              {isNew ? 'New persona' : form.name || 'Edit persona'}
             </h1>
-            <p className="text-muted-foreground mt-1">
-              Configure personality, behavior, and model
-            </p>
           </div>
         </div>
 
-        <Card className="border-violet-500/40">
+        <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-violet-500" />
-              Persona Forge
-            </CardTitle>
+            <CardTitle>Persona Forge</CardTitle>
             <CardDescription>
-              Describe a seed concept and let AI forge the persona. Pre-filled fields below are kept.
-              Leave everything empty for full willy-nilly mode.
+              Give it an idea and AI writes the rest. Anything you already filled in below is kept.
+              Leave it all empty to be surprised.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -251,7 +246,7 @@ export default function PersonaEditorPage() {
               <Input
                 value={seed}
                 onChange={(e) => setSeed(e.target.value)}
-                placeholder='e.g., "grumpy pirate economist" or "valley girl quantum physicist"... or leave empty'
+                placeholder="Grumpy pirate economist"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault()
@@ -263,14 +258,14 @@ export default function PersonaEditorPage() {
                 type="button"
                 onClick={handleForge}
                 disabled={forging}
-                className="bg-violet-600 hover:bg-violet-700 text-white whitespace-nowrap"
+                className="whitespace-nowrap"
               >
                 <Sparkles className="mr-2 h-4 w-4" />
-                {forging ? 'Forging...' : seed.trim() ? 'Forge' : 'Willy-Nilly'}
+                {forging ? 'Forging' : seed.trim() ? 'Forge it' : 'Surprise me'}
               </Button>
             </div>
             <p className="text-xs text-muted-foreground mt-2">
-              Uses the provider/model selected in the form below.
+              Uses the provider and model picked below.
             </p>
           </CardContent>
         </Card>
@@ -279,7 +274,7 @@ export default function PersonaEditorPage() {
           <Card>
             <CardHeader>
               <CardTitle>Templates</CardTitle>
-              <CardDescription>Start with a preset template</CardDescription>
+              <CardDescription>Fill the form with a ready-made character</CardDescription>
             </CardHeader>
             <CardContent>
               <div className="grid gap-2 md:grid-cols-2">
@@ -290,7 +285,7 @@ export default function PersonaEditorPage() {
                     className="justify-start h-auto py-3"
                     onClick={() => applyTemplate(template)}
                   >
-                    <span className="text-2xl mr-2">{template.avatar}</span>
+                    <Face avatar={template.avatar} seat={-1} className="mr-3" />
                     <div className="text-left">
                       <div className="font-semibold">{template.name}</div>
                       <div className="text-xs text-muted-foreground">{template.position}</div>
@@ -305,7 +300,7 @@ export default function PersonaEditorPage() {
         <form onSubmit={handleSubmit}>
           <Card>
             <CardHeader>
-              <CardTitle>Persona Details</CardTitle>
+              <CardTitle>Details</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-4 md:grid-cols-2">
@@ -429,7 +424,7 @@ export default function PersonaEditorPage() {
               <div className="flex gap-2 pt-4">
                 <Button type="submit" disabled={saving} className="flex-1">
                   <Save className="mr-2 h-4 w-4" />
-                  {saving ? 'Saving...' : 'Save Persona'}
+                  {saving ? 'Saving' : 'Save persona'}
                 </Button>
                 <Link href="/personas">
                   <Button type="button" variant="outline">

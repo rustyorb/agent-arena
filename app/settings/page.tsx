@@ -270,11 +270,11 @@ export default function SettingsPage() {
   const getStatusBadge = (status: ProviderStatus, modelCount: number) => {
     switch (status) {
       case "valid":
-        return <Badge className="bg-green-500">{modelCount} models</Badge>;
+        return <Badge >{modelCount} models</Badge>;
       case "invalid":
         return <Badge variant="destructive">Invalid</Badge>;
       case "testing":
-        return <Badge variant="secondary">Testing...</Badge>;
+        return <Badge variant="secondary">Testing</Badge>;
       default:
         return <Badge variant="outline">Not configured</Badge>;
     }
@@ -283,8 +283,8 @@ export default function SettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold">Settings</h1>
-        <p className="text-muted-foreground">Configure your AI providers</p>
+        <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
+        <p className="mt-1 text-muted-foreground">Where your models come from, and how the chats are run</p>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
@@ -344,7 +344,7 @@ export default function SettingsPage() {
                   {provider.url !== provider.defaultUrl && (
                     <button
                       type="button"
-                      className="text-xs text-primary hover:underline"
+                      className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
                       onClick={() => updateUrl(provider.id, provider.defaultUrl)}
                     >
                       Reset to default
@@ -361,9 +361,10 @@ export default function SettingsPage() {
               <Button
                 onClick={() => testProvider(provider.id)}
                 disabled={provider.status === "testing" || (provider.requiresKey && !provider.key)}
+                variant={provider.status === "valid" ? "secondary" : "default"}
                 className="w-full"
               >
-                {provider.status === "testing" ? "Testing..." : "Test & Fetch Models"}
+                {provider.status === "testing" ? "Testing" : "Test & Fetch Models"}
               </Button>
             </CardContent>
           </Card>
@@ -372,7 +373,7 @@ export default function SettingsPage() {
         {/* Add custom OpenAI-compatible provider */}
         <Card className="border-dashed">
           <CardHeader className="pb-3">
-            <CardTitle className="text-lg">＋ Add Custom Provider</CardTitle>
+            <CardTitle className="text-lg">Add your own provider</CardTitle>
             <CardDescription>
               Any OpenAI-compatible API — vLLM, LocalAI, text-gen-webui, llama.cpp, LiteLLM…
             </CardDescription>
@@ -408,9 +409,9 @@ export default function SettingsPage() {
       </div>
 
       {/* Prompt Lab: the orchestration prompts + context knobs */}
-      <Card className="border-emerald-500/40">
+      <Card>
         <CardHeader>
-          <CardTitle>🎛️ Prompt Lab</CardTitle>
+          <CardTitle>Prompt Lab</CardTitle>
           <CardDescription>
             The hidden prompts that conduct every conversation — tune them to fight repetition,
             change pacing, or reshape the vibe entirely. Applies to all new turns.

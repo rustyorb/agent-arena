@@ -2,9 +2,15 @@
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useToast } from '@/hooks/use-toast'
-import type { ScoreboardData } from '@/components/scoreboard'
 import { resolveConductor, ConductorSettings } from '@/lib/conductor'
 import { initVoices, speak, stopSpeaking } from '@/lib/voice'
+
+export interface ScoreboardData {
+  rounds: number
+  lastJudgedCount: number
+  totals: Record<string, { name: string; logic: number; persuasion: number; style: number; total: number }>
+  winner?: { personaId: string; name: string; statement: string }
+}
 
 export interface ArenaMessage {
   id: string
@@ -38,9 +44,13 @@ export interface Conversation {
 export interface LiveTurn {
   personaId: string
   content: string
+  startedAt: string
 }
 
 export const HUMAN_ID = 'human'
+
+// Fired whenever a conversation changes, so the sidebar can catch up
+export const CHANGED_EVENT = 'arena:changed'
 
 const readStored = <T,>(key: string, fallback: T): T => {
   try {
@@ -99,6 +109,7 @@ export function useArena(id: string) {
     if (!res.ok) throw new Error('This conversation could not be loaded.')
     const data: Conversation = await res.json()
     setConversation(data)
+    window.dispatchEvent(new Event(CHANGED_EVENT))
     return data
   }, [id])
 
@@ -187,7 +198,7 @@ export function useArena(id: string) {
           if (!line.startsWith('data: ')) continue
           const { type, data } = JSON.parse(line.slice(6))
           if (type === 'persona') {
-            setLive({ personaId: data.id, content: '' })
+            setLive({ personaId: data.id, content: '', startedAt: new Date().toISOString() })
             if (data.whispered) setWhisper(null)
           } else if (type === 'content') {
             setLive((prev) => prev && { ...prev, content: prev.content + data })
