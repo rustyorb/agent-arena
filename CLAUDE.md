@@ -8,25 +8,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 npm run dev          # Start Next.js dev server (http://localhost:3000)
 npm run build        # Production build
 npm run start        # Start production server
-npm run lint         # ESLint
+npm run lint         # ESLint (flat config, eslint.config.mjs)
 npm run db:push      # Push Prisma schema changes to SQLite
 npm run db:studio    # Open Prisma Studio GUI
 ```
 
-First-time setup requires `npm ci` (lock file exists) followed by `npx prisma db push`.
+Node 22.12+. First-time setup requires `npm ci` followed by `npx prisma db push`. `npm ci` runs `prisma generate` through `postinstall`; `db push` does **not** regenerate the client, so after editing the schema run `npx prisma generate` too.
 
 ## Architecture
 
-Next.js 14 App Router application that orchestrates multi-agent AI conversations. Users create AI personas, assign them models from various providers, and watch them debate/discuss topics autonomously.
+Next.js 16 App Router (React 19, Turbopack) application that orchestrates multi-agent AI conversations. Users create AI personas, assign them models from various providers, and watch them debate/discuss topics autonomously.
 
 ### Provider Layer (`lib/providers/`)
 
 Each file exports an object implementing the `AIProvider` interface (`types.ts`). The unified interface abstracts 7 providers (OpenRouter, Anthropic, OpenAI, X.AI, OpenClaw, LM Studio, Ollama) behind common `validateKey()`, `fetchModels()`, and `chat()` methods. `chat(config, apiKey?)` takes the API key as a separate second argument (not part of `config`) and returns an `AsyncGenerator<string>` that yields streaming text chunks. Each provider declares a `requiresKey: boolean`.
 
 - Cloud providers (openrouter, anthropic, openai, xai) require API keys, use Bearer token auth (Anthropic uses `x-api-key` header instead)
-- OpenClaw (`openclaw`) requires a key and speaks the OpenAI **Responses API** (`POST /v1/responses` with `input`/`instructions` fields, `response.output_text.delta` SSE events) rather than the Chat Completions format the others use. Defaults to `http://localhost:18789`, configurable via `OPENCLAW_URL`. Single hardcoded model `openclaw:main`.
+- OpenClaw (`openclaw`) takes an optional key (gateways can run with auth mode `none`) and speaks the OpenAI **Responses API** (`POST /v1/responses` with `input`/`instructions` fields, `response.output_text.delta` SSE events) rather than the Chat Completions format the others use. Defaults to `http://localhost:18789`, configurable via `OPENCLAW_URL`. `model` names an agent, `openclaw/<agentId>`, listed from the gateway's `GET /v1/models`; `openclaw/default` is the fallback. The gateway serves none of this until `gateway.http.endpoints.responses.enabled: true`.
 - Local providers (lmstudio, ollama) need no auth. Their base URLs point to the Windows host IP (`192.168.0.177`) since this runs in WSL2 — LM Studio on non-standard port `6969`. Configurable via `LMSTUDIO_URL` / `OLLAMA_URL` env vars. LM Studio is OpenAI-compatible (`/chat/completions`, `/models`); Ollama uses its native `/api/chat` + `/api/tags` endpoints.
-- Anthropic and OpenClaw have hardcoded model lists; other providers discover models dynamically via API.
+- All providers discover models via API. Anthropic and OpenClaw fall back to a short built-in list when they can't.
+- **Parameters differ per model.** `postDroppingRejected()` (`http.ts`) sends a request and, on a 400 naming one of the listed optional parameters, drops it and retries. Anthropic uses it for `output_config.effort` (Haiku 4.5 rejects it), OpenAI for temperature and penalties. Claude never gets a temperature; X.AI never gets penalties; OpenAI reasoning models get neither
+- Thinking counts against the output cap on Claude and GPT reasoning models, so those go through `thinkingTokenBudget()`: at least 4096, and always double what was asked so the empty-turn retry still raises it
+- Ollama's `/api/chat` has no top-level `system` field. The persona prompt must stay in `messages`
 - `index.ts` re-exports all providers as `Record<ProviderId, AIProvider>` and a `getProvider()` helper.
 
 ### Orchestrator (`lib/orchestrator/`)
@@ -36,7 +39,7 @@ Each file exports an object implementing the `AIProvider` interface (`types.ts`)
 
 ### State Management
 
-Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena-keys`), personas and conversations persisted in SQLite via Prisma. No Zustand stores are currently implemented despite being a dependency.
+Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena-keys`), personas and conversations persisted in SQLite via Prisma.
 
 ### API Routes (`app/api/`)
 
@@ -68,6 +71,8 @@ Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena
 
 ### Database (SQLite via Prisma)
 
+Prisma 7: the client is generated into `lib/generated/prisma` (gitignored) and imported from there, never from `@prisma/client`. The URL lives in `lib/database-url.ts`, shared by the app and `prisma.config.ts`; the default is `file:./prisma/dev.db`, relative to the project root. `lib/db.ts` sets the SQLite adapter's `timestampFormat` to `unixepoch-ms` to match rows written by Prisma 5. Don't remove it: mixed formats break every `orderBy: createdAt`.
+
 Schema at `prisma/schema.prisma` with 4 models: `Persona`, `Conversation`, `Message`, `ApiKey`. The `Conversation.personas` field stores a JSON-stringified array of persona IDs, `Conversation.status` tracks lifecycle (`created`/`running`/`paused`/`stopped`), `Conversation.judgeId` optionally names a judge persona (never a combatant), and `Conversation.scores` holds the accumulated JSON scoreboard (`{rounds, lastJudgedCount, totals, winner?}`). `Message.isJudge` flags judge verdict messages — they're excluded from turn-taking history and the 20-message cap. Messages cascade-delete with their conversation.
 
 ### UI
@@ -96,7 +101,7 @@ shadcn/ui (new-york style) with Radix primitives. Components live in `components
 - Judge auto-rounds are client-triggered: after each `done` event, if unjudged debate messages ≥ combatant count, the chat page calls `/api/chat/judge`
 - Orchestration prompts + context knobs (history depth, message cap, opening/turn/style prompts, frequency/presence penalties) live in `lib/conductor.ts`; users edit them in the Prompt Lab on `/settings` (localStorage `agent-arena-conductor`), the chat page sends them as `conductor` with each turn, and the server merges/clamps via `resolveConductor()`. Aborted turns (Pause/disconnect mid-stream) are not persisted
 - **Prompt format is "merged-run"** (`TurnManager.buildPrompt`): the speaker's own past turns are raw `assistant` messages (no name prefix); each consecutive run of other voices collapses into ONE `user` message of labeled transcript (`Name: content`); topic line seeds the first user block; the turn instruction (plus per-mode seasoning from `MODE_SEASONING`) rides inside the final user message in brackets. Guarantees strict user/assistant alternation for any persona count — with 2 personas it reduces to the classic backrooms format. Do not add extra trailing messages; that breaks alternation on local chat templates
-- Anti-repetition: conductor `frequencyPenalty`/`presencePenalty` (defaults 0.4/0.3) are passed to OpenAI-compatible providers and Ollama (which also gets `repeat_penalty: 1.15`); Anthropic/OpenClaw don't receive them. Free conversation is the primary use case — keep default prompts conversational, not debate-flavored
+- Anti-repetition: conductor `frequencyPenalty`/`presencePenalty` (defaults 0.4/0.3) are passed to OpenAI-compatible providers and Ollama (which also gets `repeat_penalty: 1.15`); Anthropic, X.AI, OpenClaw and OpenAI reasoning models don't receive them. Free conversation is the primary use case — keep default prompts conversational, not debate-flavored
 - Empty turns are never persisted: `/api/chat` retries once with a lifted token cap (thinking models can burn the budget on reasoning), then errors
 - Messages that look like ASCII art (`lib/ascii-art.ts` heuristic) render in monospace with preserved whitespace — never add output scrubbing/cleaning that could mangle art
 - `start_arena.bat` / `stop_arena.bat` launch/kill the dev server (user convention: every web app ships these)

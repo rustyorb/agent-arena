@@ -3,13 +3,14 @@ import { prisma } from "@/lib/db";
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
+  const { id } = await params;
   const { searchParams } = new URL(request.url);
   const format = searchParams.get("format") || "json";
 
   const conversation = await prisma.conversation.findUnique({
-    where: { id: params.id },
+    where: { id },
     include: { messages: { orderBy: { createdAt: "asc" } } },
   });
 
@@ -46,7 +47,7 @@ export async function GET(
     return new NextResponse(markdown, {
       headers: {
         "Content-Type": "text/markdown",
-        "Content-Disposition": `attachment; filename="conversation-${params.id}.md"`,
+        "Content-Disposition": `attachment; filename="conversation-${id}.md"`,
       },
     });
   }
@@ -57,7 +58,7 @@ export async function GET(
   return new NextResponse(json, {
     headers: {
       "Content-Type": "application/json",
-      "Content-Disposition": `attachment; filename="conversation-${params.id}.json"`,
+      "Content-Disposition": `attachment; filename="conversation-${id}.json"`,
     },
   });
 }

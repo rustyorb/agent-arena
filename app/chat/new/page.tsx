@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -357,9 +358,9 @@ export default function NewConversationPage() {
             ) : personas.length === 0 ? (
               <p className="text-muted-foreground">
                 No personas available.{" "}
-                <a href="/personas/new" className="text-primary underline">
+                <Link href="/personas/new" className="text-primary underline">
                   Create one first
-                </a>
+                </Link>
               </p>
             ) : (
               <div className="grid gap-3 md:grid-cols-2">

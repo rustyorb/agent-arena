@@ -3,9 +3,9 @@ import { resolveProvider } from "@/lib/providers";
 
 export async function POST(
   request: NextRequest,
-  { params }: { params: { provider: string } }
+  { params }: { params: Promise<{ provider: string }> }
 ) {
-  const providerId = params.provider;
+  const { provider: providerId } = await params;
 
   try {
     const body = await request.json().catch(() => ({}));
