@@ -27,9 +27,13 @@ Each file exports an object implementing the `AIProvider` interface (`types.ts`)
 |---|---|---|
 | Anthropic | Messages API | `anthropic.ts` |
 | OpenAI, X.AI, OpenClaw | Responses API | `responses.ts` |
-| OpenRouter, LM Studio, custom | Chat Completions | `completions.ts` |
+| OpenRouter, LM Studio, everyone else in `directory.ts`, and custom ones | Chat Completions | `completions.ts`, most via `compat.ts` |
 | Ollama | its own `/api/chat` | `ollama.ts` |
 
+- **`directory.ts` lists every built-in provider** and is what Settings, the persona editor and the server read. Another vendor that speaks Chat Completions is one more line there
+- **`listing.ts` reads the vendors' model lists**, each its own shape: which models can chat, their prices, their context sizes. `provider.facts()` looks a model up at turn time and beats the tables in `pricing.ts` and `knobs.ts`
+- Many vendors show their model list to anyone, so `compat.ts` tests a key with a chat that has no messages: a bad key is refused first, and nothing is billed
+- Reasoning that arrives as `<think>` or `<thought>` tags inside the reply is split out in `completions.ts`
 - **`http.ts` has the shared plumbing.** `postJson()` takes `fallbacks`: when a 400 matches one, it adjusts the body and retries, each fallback once. That's how one request shape serves models that disagree about parameters (Haiku 4.5 has no effort levels, unverified OpenAI orgs get no reasoning summary)
 - **Effort** (`low`/`medium`/`high`/`max`, per persona) maps to whatever the provider has. `low` means as little thinking as the model allows; for Ollama that's `think: false`. Local servers are only sent an effort when it's above `low`
 - **Temperature** isn't sent to Claude or OpenAI reasoning models. `knobs.ts` is the browser-safe answer to which settings still do something
@@ -113,7 +117,7 @@ shadcn/ui (new-york style) with Radix primitives in `components/ui/`. Dark by de
 - Streaming uses raw `ReadableStream` / `TextDecoder` chunked transfer with `AbortController` for cancellation
 - The chat page sends API keys from localStorage (key: `agent-arena-keys`) to the server on each request — keys are not stored server-side
 - Per-provider base URL overrides live in localStorage `agent-arena-urls` (edited on `/settings`, persisted on successful test) and travel as `apiUrls` in chat/judge/forge/validate request bodies; `resolveProvider(id, baseUrl?)` in `lib/providers/index.ts` applies them via a shallow copy since every provider method reads `this.baseUrl`
-- Custom OpenAI-compatible providers: users add `{id: "custom-<slug>", name, url}` entries on `/settings` (stored in localStorage `agent-arena-custom-providers`); `resolveProvider` treats any unknown id WITH a URL as a custom provider via `createOpenAICompatProvider()` (`lib/providers/custom.ts` — `/models` + `/chat/completions`, optional Bearer auth). The server needs no registry — id/url/key arrive per request. Removing a custom provider cleans its key, URL, and `models-<id>` cache
+- Custom OpenAI-compatible providers: users add `{id: "custom-<slug>", name, url}` entries on `/settings` (stored in localStorage `agent-arena-custom-providers`); `resolveProvider` treats any unknown id WITH a URL as a custom provider via `createCompatProvider()`. The server needs no registry — id/url/key arrive per request. Removing a custom provider cleans its key, URL, and `models-<id>` cache
 - Prisma client singleton pattern in `lib/db.ts` (cached on `globalThis` in dev to survive HMR)
 - Turn orchestration is fully server-side: `/api/chat` loads conversation + personas, runs `TurnManager`, and streams SSE — the client only supplies `conversationId` + `apiKeys` (+ optional `whisper`)
 - Whisper Mode: the client arms a `{personaId, note}` pair; the server injects it into the system prompt only when that persona is the next speaker, and the `persona` SSE event's `whispered: true` tells the client to disarm

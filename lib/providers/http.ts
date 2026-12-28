@@ -41,7 +41,7 @@ export const dropping = (...keys: string[]): Fallback[] =>
     },
   }));
 
-// POSTs a JSON body. When the API answers 400 and names something a fallback
+// POSTs a JSON body. When the API answers 400 (or 422) and names something a fallback
 // covers, applies that fallback (once) and tries again.
 export async function postJson(
   providerName: string,
@@ -65,7 +65,7 @@ export async function postJson(
 
     const error = await readError(res);
     let changed = false;
-    while (res.status === 400 && !changed) {
+    while ((res.status === 400 || res.status === 422) && !changed) {
       const i = unused.findIndex((f) => f.match.test(error));
       if (i < 0) break;
       unused.splice(i, 1)[0].apply(payload);
@@ -78,7 +78,8 @@ export async function postJson(
 async function readError(res: Response): Promise<string> {
   const text = await res.text().catch(() => "");
   try {
-    const { error } = JSON.parse(text);
+    // Google wraps its errors in a list
+    const { error } = [JSON.parse(text)].flat()[0];
     if (typeof error === "string") return error;
     const message = error?.message ?? text.slice(0, 300);
     // OpenAI names the culprit in `param`, not always in the message

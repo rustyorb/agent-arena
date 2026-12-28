@@ -1,4 +1,5 @@
 import { streamCompletions } from "./completions";
+import { factsFor } from "./listing";
 import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
 
 export const openrouter: AIProvider = {
@@ -34,6 +35,10 @@ export const openrouter: AIProvider = {
     } catch {
       return [];
     }
+  },
+
+  facts(model, key) {
+    return factsFor(`${this.baseUrl}/models`, key ? { Authorization: `Bearer ${key}` } : {}, model);
   },
 
   async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<ChatEvent> {

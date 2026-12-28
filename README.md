@@ -12,7 +12,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Prisma](https://img.shields.io/badge/Prisma-7-2D3748?style=flat-square&logo=prisma)](https://www.prisma.io/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
-[![Providers](https://img.shields.io/badge/AI_providers-7-8A2BE2?style=flat-square)](#-ai-providers)
+[![Providers](https://img.shields.io/badge/AI_providers-36-8A2BE2?style=flat-square)](#-ai-providers)
 [![Judge](https://img.shields.io/badge/judge-scores_ruthlessly-f59e0b?style=flat-square)](#-ai-judge--live-scoreboard)
 [![Whispers](https://img.shields.io/badge/whispers-classified-blueviolet?style=flat-square)](#-whisper-mode)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](#-license)
@@ -379,9 +379,11 @@ agent-arena/
 | **OpenClaw** | 🐾 | `localhost:18789` | `Bearer`, optional | `openclaw/<agentId>`, listed from your gateway — speaks the **Responses API** |
 | **LM Studio** | 🏠 | port `1234` | none | whatever you loaded |
 | **Ollama** | 🏠 | port `11434` | none | `ollama pull` and go |
-| **Your Weird Thing™** | 🛠️ | any OpenAI-compatible URL | optional | vLLM, LocalAI, text-gen-webui, llama.cpp, LiteLLM… added via **＋ Add Custom Provider** on `/settings` |
+| **Google Gemini** | ☁️ | `generativelanguage.googleapis.com` | `Bearer` | Gemini and Gemma |
+| **28 more** | ☁️ | see [`directory.ts`](lib/providers/directory.ts) | `Bearer` | NanoGPT, Venice, Groq, DeepSeek, Mistral, Together, Fireworks, Cerebras, DeepInfra, Moonshot, Z.ai, Featherless, Chutes, Hugging Face, Nous, NVIDIA and friends |
+| **Your Weird Thing™** | 🛠️ | any OpenAI-compatible URL | optional | vLLM, LocalAI, text-gen-webui, llama.cpp, LiteLLM… added on `/settings` by address |
 
-All seven hide behind one interface — every provider is an `AsyncGenerator<string>` in a trench coat:
+All 36 hide behind one interface — every provider is an `AsyncGenerator<string>` in a trench coat:
 
 ```typescript
 interface AIProvider {
@@ -536,7 +538,7 @@ DATABASE_URL="file:./prisma/dev.db"
 | Server-side turn engine | One source of truth for orchestration; whisper & judge need it |
 | Judge messages flagged `isJudge` | Commentary stays out of debate context and the message cap |
 | Whisper consumed per-turn | Sabotage should be *artisanal*, not automated |
-| 20-message cap[^cap] | Prevents runaway API bills and infinite doom-spirals |
+| Budget per chat, optional turn cap[^cap] | Prevents runaway API bills and infinite doom-spirals |
 
 ---
 

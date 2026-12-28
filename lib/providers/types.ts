@@ -1,4 +1,5 @@
 import type { Usage } from "../pricing";
+import type { ModelFacts } from "./listing";
 
 export interface Model {
   id: string;
@@ -52,20 +53,10 @@ export interface AIProvider {
 
   validateKey(key: string): Promise<boolean>;
   fetchModels(key?: string): Promise<Model[]>;
+  // Price and context size, for vendors that publish them
+  facts?(model: string, key?: string): Promise<ModelFacts>;
   chat(config: ChatConfig, apiKey?: string): AsyncGenerator<ChatEvent, void, unknown>;
 }
-
-export const PROVIDERS = [
-  "openrouter",
-  "anthropic",
-  "openai",
-  "xai",
-  "openclaw",
-  "lmstudio",
-  "ollama"
-] as const;
-
-export type ProviderId = typeof PROVIDERS[number];
 
 // For callers that only want the words
 export async function collectText(stream: AsyncIterable<ChatEvent>): Promise<string> {

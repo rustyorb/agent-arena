@@ -1,3 +1,5 @@
+import { DIRECTORY } from "./directory";
+
 // Which settings still do something on which model. Safe to import in the browser.
 
 // GPT-5 and later, and the o-series, reason before answering and reject
@@ -17,10 +19,11 @@ export function contextWindow(provider: string, model: string, localContext: num
       return /gpt-4o/.test(model) ? 128_000 : /gpt-5\.[1-4]/.test(model) ? 400_000 : 1_000_000;
     case "xai":
       return /grok-4\.(3|20)/.test(model) ? 1_000_000 : 500_000;
-    case "openrouter":
-    case "openclaw":
-      return 128_000;
-    default:
+    case "ollama":
+    case "lmstudio":
       return localContext;
+    default:
+      // Hosted providers that publish sizes are looked up before this
+      return DIRECTORY.some((p) => p.id === provider) ? 128_000 : localContext;
   }
 }

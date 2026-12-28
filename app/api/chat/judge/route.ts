@@ -177,7 +177,7 @@ Respond with ONLY a JSON object, no other text:
           model: `${judge.provider}/${judge.model}`,
           content: verdictText,
           isJudge: true,
-          ...settle(judge.provider, judge.model, usage),
+          ...settle(judge.provider, judge.model, usage, (await provider.facts?.(judge.model, apiKeys[judge.provider]))?.price),
         },
       }),
       prisma.conversation.update({

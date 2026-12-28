@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ArrowLeft, Save, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { Face } from '@/components/chat/face'
+import { DIRECTORY, providerName } from '@/lib/providers/directory'
 import { honorsTemperature } from '@/lib/providers/knobs'
 import { Effort, EFFORTS } from '@/lib/providers/types'
 import { cn } from '@/lib/utils'
@@ -99,7 +100,7 @@ export default function PersonaEditorPage() {
 
   const loadModels = () => {
     const allModels = []
-    const providers = ['openrouter', 'anthropic', 'openai', 'xai', 'openclaw', 'lmstudio', 'ollama']
+    const providers = DIRECTORY.map((p) => p.id)
 
     // Include user-defined custom providers from /settings
     try {
@@ -372,7 +373,7 @@ export default function PersonaEditorPage() {
                     <option value="">Select provider</option>
                     {availableModels.map(({ provider }) => (
                       <option key={provider} value={provider}>
-                        {provider}
+                        {providerName(provider)}
                       </option>
                     ))}
                   </select>
