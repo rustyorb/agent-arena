@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Pause, Play, SlidersHorizontal, Square, StepForward } from 'lucide-react'
+import { Pause, Play, SlidersHorizontal, Square, StepForward, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -41,22 +41,38 @@ export function Transport({ arena }: { arena: Arena }) {
         </Button>
       ) : (
         <>
-          <Button variant="secondary" className={round} disabled={talking} onClick={() => send({ action: 'turn' })} title="One person speaks, then they wait">
-            <StepForward className="mr-2 h-4 w-4" />One turn
+          <Button variant="secondary" className={round} disabled={talking} onClick={() => send({ action: 'turn' })} aria-label="One turn" title="One person speaks, then they wait">
+            <StepForward className="h-4 w-4 sm:mr-2" /><span className="hidden sm:inline">One turn</span>
           </Button>
           <Button className={cn(round, 'min-w-[108px]')} disabled={talking} onClick={() => send({ action: 'start' })} title="They keep talking, even with this page closed">
             <Play className="mr-2 h-4 w-4" />{status === 'paused' ? 'Resume' : turns ? 'Go on' : 'Start'}
           </Button>
         </>
       )}
-      <button
+      {run && <Pace delay={run.delay} onChange={(delay) => send({ action: 'set', delay })} />}
+      {!going && <button
         type="button" aria-label="How they run" aria-expanded={options} onClick={() => setOptions((o) => !o)}
         className="grid h-9 w-9 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
       >
         <SlidersHorizontal className="h-[18px] w-[18px]" />
-      </button>
-      {options && run && <Options arena={arena} onClose={() => setOptions(false)} />}
+      </button>}
+      {options && run && !going && <Options arena={arena} onClose={() => setOptions(false)} />}
     </div>
+  )
+}
+
+const PACES = [0, 2, 5, 10, 20, 30, 60, 120, 300]
+const paceName = (s: number) => (s === 0 ? 'No wait' : s < 60 ? `${s}s` : `${Number((s / 60).toFixed(1))} min`)
+
+// How long they wait between turns. Counts at once, also while they talk.
+function Pace({ delay, onChange }: { delay: number; onChange: (seconds: number) => void }) {
+  return (
+    <label title="Wait between turns" className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-secondary pl-3 pr-2 text-sm font-medium focus-within:ring-2 focus-within:ring-ring">
+      <Timer className="h-4 w-4 text-muted-foreground" aria-hidden />
+      <select aria-label="Wait between turns" value={delay} onChange={(e) => onChange(Number(e.target.value))} className="cursor-pointer bg-secondary outline-none">
+        {[...new Set([...PACES, delay])].sort((a, b) => a - b).map((s) => <option key={s} value={s}>{paceName(s)}</option>)}
+      </select>
+    </label>
   )
 }
 
@@ -65,7 +81,6 @@ const localTime = (date: Date) => new Date(date.getTime() - date.getTimezoneOffs
 
 function Options({ arena, onClose }: { arena: Arena; onClose: () => void }) {
   const { run, cast, going, send } = arena
-  const [delay, setDelay] = useState(run!.delay)
   const [turns, setTurns] = useState('')
   const [at, setAt] = useState('')
   const [daily, setDaily] = useState(run!.daily)
@@ -85,23 +100,12 @@ function Options({ arena, onClose }: { arena: Arena; onClose: () => void }) {
   const label = 'flex items-center justify-between gap-3 text-sm'
   return (
     <div ref={box} role="dialog" aria-label="How they run" className="absolute bottom-full right-0 z-30 mb-3 w-[300px] space-y-4 rounded-2xl border bg-popover p-4 shadow-xl">
-      <label className={label}>
-        <span>Pause between turns</span>
-        <span className="flex items-center gap-2 tabular-nums text-muted-foreground">
-          <input
-            type="range" min={0} max={30} step={1} value={delay} className="w-24 accent-primary"
-            onChange={(e) => setDelay(Number(e.target.value))}
-            onPointerUp={() => send({ action: 'set', delay })} onKeyUp={() => send({ action: 'set', delay })}
-          />
-          {delay}s
-        </span>
-      </label>
       {!going && (
         <form
-          className="space-y-4 border-t pt-4"
+          className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault()
-            send({ action: 'start', delay, turns: Number(turns) || null, startAt: at ? new Date(at).toISOString() : null, daily: daily && !!at })
+            send({ action: 'start', turns: Number(turns) || null, startAt: at ? new Date(at).toISOString() : null, daily: daily && !!at })
             onClose()
           }}
         >

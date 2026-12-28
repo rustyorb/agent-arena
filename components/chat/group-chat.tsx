@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ChevronLeft, MoreVertical, SendHorizontal, Users, Volume2 } from 'lucide-react'
@@ -17,9 +17,21 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { HUMAN_ID, NARRATOR_ID } from '@/lib/outsiders'
 import { dollars } from '@/lib/pricing'
-import type { Arena } from '@/lib/use-arena'
+import { type Arena, readable } from '@/lib/use-arena'
 
 const icon = 'grid h-9 w-9 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground'
+
+// Between two turns: how long until the next one
+function Waiting({ until }: { until: string | null }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 500)
+    return () => clearInterval(timer)
+  }, [])
+  const left = until ? Math.ceil((new Date(until).getTime() - now) / 1000) : 0
+  if (left < 2) return 'Talking among themselves'
+  return <span aria-hidden>Next one in {left >= 60 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : `${left}s`}</span>
+}
 
 export function GroupChat({ arena }: { arena: Arena }) {
   const { conversation, messages, cast, judge, live, judging, turns, run } = arena
@@ -73,7 +85,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
             <span className="min-w-0">
               <span className="block truncate font-semibold">{conversation.title}</span>
               <span className="block truncate text-sm text-muted-foreground" role="status">
-                {speaker ? `${speaker.name} is ${live!.lookups.at(-1)?.status === 'running' ? 'looking something up' : live!.thinking && !live!.content ? 'thinking' : 'typing'}…` : judging ? `${judge?.name} is judging the round…` : heard ? `Listening to ${heard}` : run?.status === 'running' ? 'Talking among themselves' : cast.map((p) => p.name).join(', ')}
+                {speaker ? `${speaker.name} is ${live!.lookups.at(-1)?.status === 'running' ? 'looking something up' : live!.thinking && !live!.content ? 'thinking' : 'typing'}…` : judging ? `${judge?.name} is judging the round…` : heard ? `Listening to ${heard}` : run?.status === 'running' ? <Waiting until={run.nextAt} /> : cast.map((p) => p.name).join(', ')}
               </span>
             </span>
           </button>
@@ -108,7 +120,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
         <Thread items={items} cast={cast} avatars={avatars} thoughts={thoughts} tools={tools} notes={notes} reading={arena.reading}>
           {items.length === 0 && (
             <div className="my-auto text-center">
-              <p className="text-lg font-semibold">{conversation.topic}</p>
+              <p className="text-lg font-semibold">{readable(conversation.topic)}</p>
               <p className="mt-1 text-muted-foreground">Nobody has said anything yet. Take the first turn, or open with a message of your own.</p>
             </div>
           )}

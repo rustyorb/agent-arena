@@ -19,6 +19,7 @@ import { ConnectedProvider, connectedModels, stored } from "@/lib/connected-mode
 import { withLive } from "@/lib/local-models";
 import { CLOUD_VS_LOCAL, MATCHUPS, Matchup, MatchupPersona } from "@/lib/matchups";
 import { cloudOnly, Pick } from "@/lib/pick-models";
+import { startChat } from "@/lib/use-arena";
 import { useLocalServers } from "@/lib/use-local-servers";
 
 interface Persona {
@@ -136,6 +137,7 @@ export default function NewConversationPage() {
       });
       if (!res.ok) throw new Error("Failed to create conversation");
       const data = await res.json();
+      await startChat(data.id);
       router.push(`/chat/${data.id}`);
     } catch (err) {
       console.error("Matchup launch failed:", err);
@@ -168,6 +170,7 @@ export default function NewConversationPage() {
 
       if (res.ok) {
         const data = await res.json();
+        await startChat(data.id);
         router.push(`/chat/${data.id}`);
       } else {
         throw new Error("Failed to create");

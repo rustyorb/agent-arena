@@ -34,6 +34,13 @@ export function pickCloud(connected: ConnectedProvider[]): Pick | undefined {
   }
   // Then any other vendor, and last a program that runs on somebody's own plan
   const rest = connected.filter((p) => isCloud(p.provider));
+  // Shops list hundreds, in no useful order: look for the kinds people know
+  for (const kind of KINDS) {
+    for (const shop of rest) {
+      const pick = newestOf(shop, kind);
+      if (pick) return pick;
+    }
+  }
   const first = rest.find((p) => !isAgent(p.provider)) ?? rest[0];
   return first && { provider: first.provider, model: first.models[0].id };
 }
