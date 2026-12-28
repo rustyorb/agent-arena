@@ -1,8 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
 import { useToast } from '@/hooks/use-toast'
-import { resolveConductor, ConductorSettings } from '@/lib/conductor'
+import type { ConductorSettings } from '@/lib/conductor'
+import type { LiveTurn, RunCommand, RunEvent, RunState } from '@/lib/run-state'
 import { initVoices, speak, stopSpeaking } from '@/lib/voice'
 
 export interface ScoreboardData {
@@ -48,13 +49,6 @@ export interface Conversation {
   messages: ArenaMessage[]
 }
 
-export interface LiveTurn {
-  personaId: string
-  content: string
-  thinking: string
-  startedAt: string
-}
-
 export const HUMAN_ID = 'human'
 
 // Fired whenever a conversation changes, so the sidebar can catch up
@@ -68,14 +62,13 @@ const readStored = <T,>(key: string, fallback: T): T => {
   }
 }
 
-// Request credentials and Prompt Lab settings live in this browser and travel
-// with every turn.
+// Keys and Prompt Lab settings live in this browser. The server gets them with
+// each command that makes somebody talk, and keeps the keys in memory only.
 const requestSettings = () => ({
   apiKeys: readStored<Record<string, string>>('agent-arena-keys', {}),
   apiUrls: readStored<Record<string, string>>('agent-arena-urls', {}),
+  conductor: readStored<Partial<ConductorSettings>>('agent-arena-conductor', {}),
 })
-const getConductor = (): ConductorSettings =>
-  resolveConductor(readStored<Partial<ConductorSettings>>('agent-arena-conductor', {}))
 
 const spokenTurns = (messages: ArenaMessage[]) =>
   messages.filter((m) => !m.isJudge && m.personaId !== HUMAN_ID).length
@@ -89,28 +82,22 @@ export const spendOf = (messages: ArenaMessage[]) => ({
 const parseScores = (c: Conversation): ScoreboardData =>
   c.scores ? JSON.parse(c.scores) : { rounds: 0, lastJudgedCount: 0, totals: {} }
 
-const postJson = (url: string, body: unknown, signal?: AbortSignal) =>
-  fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  })
+const postJson = async (url: string, body: unknown, method = 'POST') => {
+  const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'The server did not accept that.')
+  return res.json()
+}
 
 // Everything a conversation screen can do, with no opinion on how it looks.
+// The server drives the chat; this watches, and passes on what the user wants.
 export function useArena(id: string) {
   const { toast } = useToast()
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [people, setPeople] = useState<CastMember[]>([])
+  const [run, setRun] = useState<RunState | null>(null)
   const [live, setLive] = useState<LiveTurn | null>(null)
-  const [running, setRunning] = useState(false)
-  const [judging, setJudging] = useState(false)
-  const [auto, setAuto] = useState(false)
-  const [delay, setDelay] = useState(2)
-  const [cap, setCap] = useState(resolveConductor().messageCap)
-  const [whisper, setWhisper] = useState<{ personaId: string; note: string } | null>(null)
+  const [connected, setConnected] = useState(true)
   const [voiceOn, setVoiceOn] = useState(false)
-  const abortRef = useRef<AbortController | null>(null)
 
   const fail = useCallback(
     (title: string, error: unknown) =>
@@ -118,33 +105,57 @@ export function useArena(id: string) {
     [toast]
   )
 
-  const load = useCallback(async (): Promise<Conversation> => {
-    const res = await fetch(`/api/conversations/${id}`)
-    if (!res.ok) throw new Error('This conversation could not be loaded.')
-    const data: Conversation = await res.json()
-    setConversation(data)
+  const load = useCallback(async () => {
+    const [chat, personas] = await Promise.all([fetch(`/api/conversations/${id}`), fetch('/api/personas')])
+    if (!chat.ok) throw new Error('This conversation could not be loaded.')
+    setConversation(await chat.json())
+    setPeople(await personas.json())
     window.dispatchEvent(new Event(CHANGED_EVENT))
-    return data
   }, [id])
 
-  const onMount = useEffectEvent(async () => {
+  const onEvent = useEffectEvent((event: RunEvent) => {
+    switch (event.type) {
+      case 'state':
+        setRun(event.data)
+        setLive(event.data.live)
+        break
+      case 'thinking':
+      case 'content':
+        setLive((prev) => prev && { ...prev, [event.type]: prev[event.type] + event.data })
+        break
+      case 'changed':
+        load().catch((error) => fail('Could not refresh the conversation', error))
+        break
+      case 'spoke':
+        if (voiceOn) speak(event.data.personaId, event.data.content)
+        break
+      case 'error':
+        fail('Something went wrong', new Error(event.data))
+    }
+  })
+
+  const onOpen = useEffectEvent(() => {
+    // Also after a lost connection, when anything may have happened meanwhile
+    setConnected(true)
+    load().catch((error) => fail('Could not open the conversation', error))
+  })
+
+  useEffect(() => {
+    const source = new EventSource(`/api/conversations/${id}/live`)
+    source.onopen = () => onOpen()
+    source.onmessage = (message) => onEvent(JSON.parse(message.data))
+    source.onerror = () => setConnected(false) // the browser keeps retrying
+    return () => source.close()
+  }, [id])
+
+  const onMount = useEffectEvent(() => {
     initVoices()
     setVoiceOn(localStorage.getItem('agent-arena-voice') === 'on')
-    setCap(getConductor().messageCap)
-    try {
-      const [, res] = await Promise.all([load(), fetch('/api/personas')])
-      setPeople(await res.json())
-    } catch (error) {
-      fail('Could not open the conversation', error)
-    }
   })
   useEffect(() => {
     onMount()
-    return () => {
-      abortRef.current?.abort()
-      stopSpeaking()
-    }
-  }, [id])
+    return () => stopSpeaking()
+  }, [])
 
   const castIds = useMemo<string[]>(
     () => (conversation ? JSON.parse(conversation.personas) : []),
@@ -156,122 +167,26 @@ export function useArena(id: string) {
   )
   const judge = people.find((p) => p.id === conversation?.judgeId) ?? null
   const messages = useMemo(() => conversation?.messages ?? [], [conversation])
-  const turns = spokenTurns(messages)
 
-  const runJudge = async (final: boolean, current = conversation) => {
-    if (!current?.judgeId || judging) return
-    setJudging(true)
+  const send = async (command: RunCommand) => {
+    const talks = command.action === 'start' || command.action === 'turn' || command.action === 'verdict'
+    if (command.action === 'pause' || command.action === 'stop') stopSpeaking()
     try {
-      const res = await postJson('/api/chat/judge', {
-        conversationId: current.id,
-        ...requestSettings(),
-        final,
-      })
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'The judge gave no verdict.')
-      await load()
+      setRun(await postJson(`/api/conversations/${id}/run`, { ...command, ...(talks && requestSettings()) }))
     } catch (error) {
-      setAuto(false)
-      fail('Judging failed', error)
-    } finally {
-      setJudging(false)
+      fail('That did not work', error)
     }
   }
-
-  const takeTurn = async () => {
-    if (!conversation || running || judging) return
-    const controller = new AbortController()
-    abortRef.current = controller
-    setRunning(true)
-
-    try {
-      const res = await postJson(
-        '/api/chat',
-        {
-          conversationId: conversation.id,
-          ...requestSettings(),
-          conductor: getConductor(),
-          ...(whisper && { whisper }),
-        },
-        controller.signal
-      )
-      if (!res.ok || !res.body) throw new Error((await res.text()) || 'The turn did not start.')
-
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-      let finished: { personaId: string; content: string } | null = null
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split('\n')
-        buffer = lines.pop() || ''
-
-        for (const line of lines) {
-          if (!line.startsWith('data: ')) continue
-          const { type, data } = JSON.parse(line.slice(6))
-          if (type === 'persona') {
-            setLive({ personaId: data.id, content: '', thinking: '', startedAt: new Date().toISOString() })
-            if (data.whispered) setWhisper(null)
-          } else if (type === 'thinking') {
-            setLive((prev) => prev && { ...prev, thinking: prev.thinking + data })
-          } else if (type === 'content') {
-            setLive((prev) => prev && { ...prev, content: prev.content + data })
-          } else if (type === 'done') {
-            finished = data
-          } else if (type === 'error') {
-            throw new Error(data)
-          }
-        }
-      }
-
-      if (finished) {
-        if (voiceOn) speak(finished.personaId, finished.content)
-        const updated = await load()
-        setLive(null)
-        // One judging round each time everybody has had another turn
-        const unjudged = spokenTurns(updated.messages) - parseScores(updated).lastJudgedCount
-        if (updated.judgeId && unjudged >= castIds.length) await runJudge(false, updated)
-      }
-    } catch (error) {
-      if ((error as Error).name !== 'AbortError') {
-        setAuto(false) // don't hammer a provider that just refused
-        fail('That turn failed', error)
-      }
-    } finally {
-      abortRef.current = null
-      setLive(null)
-      setRunning(false)
-    }
-  }
-
-  // Cuts the current turn short. The server doesn't save an unfinished one.
-  const pause = () => {
-    setAuto(false)
-    stopSpeaking()
-    abortRef.current?.abort()
-  }
-
-  const capReached = cap > 0 && turns >= cap
-  const autoTurn = useEffectEvent(takeTurn)
-  useEffect(() => {
-    if (!auto || running || judging || capReached || !conversation) return
-    const timer = setTimeout(() => autoTurn(), delay * 1000)
-    return () => clearTimeout(timer)
-  }, [auto, running, judging, capReached, delay, conversation])
 
   const say = async (text: string) => {
-    if (!text.trim() || !conversation) return false
+    if (!text.trim()) return false
     try {
-      const res = await postJson(`/api/conversations/${conversation.id}/messages`, {
+      await postJson(`/api/conversations/${id}/messages`, {
         content: text.trim(),
         personaId: HUMAN_ID,
         personaName: 'Human',
         model: 'human',
       })
-      if (!res.ok) throw new Error('The server did not accept it.')
-      await load()
       return true
     } catch (error) {
       fail('Your message was not sent', error)
@@ -279,17 +194,11 @@ export function useArena(id: string) {
     }
   }
 
-  const setBudget = async (budgetUsd: number) => {
+  const change = async (what: Partial<Pick<Conversation, 'title' | 'topic' | 'mode' | 'budgetUsd'>>) => {
     try {
-      const res = await fetch(`/api/conversations/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ budgetUsd }),
-      })
-      if (!res.ok) throw new Error('The server did not accept it.')
-      await load()
+      await postJson(`/api/conversations/${id}`, what, 'PATCH')
     } catch (error) {
-      fail('The budget was not changed', error)
+      fail('That was not changed', error)
     }
   }
 
@@ -300,30 +209,30 @@ export function useArena(id: string) {
     if (!next) stopSpeaking()
   }
 
+  const status = run?.status ?? 'idle'
   return {
     conversation,
     messages,
     cast,
     judge,
     live,
-    running,
-    judging,
-    turns,
-    cap,
-    capReached,
+    run,
+    status,
+    connected,
+    judging: run?.judging ?? false,
+    talking: Boolean(live || run?.judging), // somebody has the floor right now
+    going: status === 'running' || status === 'pausing',
+    turns: spokenTurns(messages),
     scoreboard: conversation?.judgeId ? parseScores(conversation) : null,
-    auto,
-    setAuto,
-    delay,
-    setDelay,
-    takeTurn,
-    pause,
+    send,
     say,
-    finalVerdict: () => runJudge(true),
-    whisper,
-    setWhisper,
+    change,
+    whispers: run?.whispers ?? {},
+    whisper: (personaId: string, note: string | null) => {
+      const { [personaId]: _, ...rest } = run?.whispers ?? {}
+      return send({ action: 'set', whispers: note ? { ...rest, [personaId]: note } : rest })
+    },
     spend: spendOf(messages),
-    setBudget,
     voiceOn,
     toggleVoice,
   }

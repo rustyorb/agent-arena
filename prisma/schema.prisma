@@ -37,6 +37,7 @@ model Conversation {
   updatedAt DateTime  @updatedAt
   messages  Message[]
   sessions  AgentSession[]
+  run       Run?
 }
 
 model Message {
@@ -54,6 +55,25 @@ model Message {
   outputTokens   Int?
   costUsd        Float?       // null = unknown price, 0 = free
   createdAt      DateTime     @default(now())
+}
+
+// How a chat is being driven. Lives in the database so it survives a restart;
+// API keys never go in here.
+model Run {
+  conversationId String       @id
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  status         String       @default("idle") // idle, scheduled, running, pausing, paused, waiting
+  note           String? // why it isn't running, when that isn't obvious
+  delay          Float        @default(2) // seconds between turns
+  turnsLeft      Int? // null = until told otherwise
+  turnsPerRun    Int? // what turnsLeft goes back to for a daily run
+  startAt        DateTime?
+  daily          Boolean      @default(false)
+  whispers       String       @default("{}") // JSON, note by persona id
+  nextSpeakerId  String?
+  conductor      String       @default("{}") // JSON, Prompt Lab settings
+  apiUrls        String       @default("{}") // JSON
+  heartbeat      DateTime?
 }
 
 // An agent persona's own running session in one chat, so it only has to be told

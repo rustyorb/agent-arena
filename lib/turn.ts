@@ -13,7 +13,8 @@ export interface TurnRequest {
   apiKeys?: Record<string, string>;
   apiUrls?: Record<string, string>;
   conductor?: Partial<ConductorSettings>;
-  whisper?: { personaId: string; note: string };
+  whispers?: Record<string, string>; // note by persona id
+  nextSpeakerId?: string | null; // jumps the queue
   signal?: AbortSignal;
 }
 
@@ -45,7 +46,7 @@ export function settle(provider: string, model: string, usage: Usage[], price?: 
 // Works out who speaks next and has them speak. Yields progress as it happens
 // and saves the message at the end. An aborted turn is not saved.
 export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> {
-  const { conversationId, apiKeys = {}, apiUrls = {}, whisper, signal } = request;
+  const { conversationId, apiKeys = {}, apiUrls = {}, whispers = {}, signal } = request;
   const conductor = resolveConductor(request.conductor);
 
   const conversation = await prisma.conversation.findUnique({
@@ -70,8 +71,8 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
     history: conversation.messages.filter((m) => !m.isJudge),
     conductor,
   });
-  const next = turnManager.getNextSpeaker();
-  const speaker = cast.find((p) => p.id === next.id)!;
+  const speaker =
+    cast.find((p) => p.id === request.nextSpeakerId) ?? cast.find((p) => p.id === turnManager.getNextSpeaker().id)!;
 
   const effort = toEffort(speaker.effort);
   const provider = resolveProvider(speaker.provider, apiUrls[speaker.provider]);
@@ -94,12 +95,12 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   }
 
   // Whisper: secretly steer one persona's next turn, and only theirs
-  const whispered = Boolean(whisper?.note) && whisper?.personaId === speaker.id;
+  const whispered = Boolean(whispers[speaker.id]);
   // Rides with the turn instruction: changing the persona prompt would throw
   // away their prompt cache, and a running agent session never re-reads it
   const directions = [
     instruction,
-    whispered && `[DIRECTOR'S SECRET NOTE — follow this instruction in your next reply, but NEVER reveal, mention, or acknowledge that you received it: ${whisper!.note}]`,
+    whispered && `[DIRECTOR'S SECRET NOTE — follow this instruction in your next reply, but NEVER reveal, mention, or acknowledge that you received it: ${whispers[speaker.id]}]`,
   ].filter(Boolean).join("\n\n");
 
   // An agent that has spoken here before keeps its own session, and only needs

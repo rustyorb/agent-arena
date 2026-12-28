@@ -1,14 +1,19 @@
 import { NextRequest } from "next/server";
+import { isBusy } from "@/lib/runner";
 import { runTurn, TurnRefused } from "@/lib/turn";
 
 // POST /api/chat
 // Executes the next turn of a conversation.
 // Body: { conversationId, apiKeys: Record<providerId, string>, apiUrls?: Record<providerId, string>,
-//         whisper?: { personaId, note }, conductor?: Partial<ConductorSettings> }
+//         whispers?: Record<personaId, note>, nextSpeakerId?, conductor?: Partial<ConductorSettings> }
+// The app itself drives chats through /api/conversations/[id]/run. This is the
+// bare version, for scripts.
 // Streams SSE events: { type: 'persona' | 'thinking' | 'content' | 'done' | 'error', data }
 export async function POST(request: NextRequest) {
   const body = await request.json();
   if (!body.conversationId) return new Response("Missing conversationId", { status: 400 });
+
+  if (isBusy(body.conversationId)) return new Response("Someone is already talking in this chat", { status: 409 });
 
   // Stop paying for a turn nobody is waiting for
   const abort = new AbortController();
@@ -19,7 +24,8 @@ export async function POST(request: NextRequest) {
     apiKeys: body.apiKeys,
     apiUrls: body.apiUrls,
     conductor: body.conductor,
-    whisper: body.whisper,
+    whispers: body.whispers,
+    nextSpeakerId: body.nextSpeakerId,
     signal: abort.signal,
   });
 

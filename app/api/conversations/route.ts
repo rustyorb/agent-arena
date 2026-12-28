@@ -6,6 +6,7 @@ export async function GET() {
     orderBy: { createdAt: "desc" },
     include: {
       _count: { select: { messages: true } },
+      run: { select: { status: true, startAt: true } },
       // Newest message, for the preview line in the conversation list
       messages: {
         take: 1,

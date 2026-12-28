@@ -19,13 +19,13 @@ const spent = (messages: ArenaMessage[], provider: string) => {
 }
 
 function Budget({ arena }: { arena: Arena }) {
-  const { conversation, messages, spend, setBudget } = arena
+  const { conversation, messages, spend, change } = arena
   const limit = conversation!.budgetUsd
   const [draft, setDraft] = useState<string | null>(null)
   const read = messages.reduce((n, m) => n + (m.inputTokens ?? 0), 0)
   const cached = messages.reduce((n, m) => n + (m.cachedTokens ?? 0), 0)
   const save = () => {
-    if (draft !== null && Number(draft) !== limit) setBudget(Number(draft))
+    if (draft !== null && Number(draft) !== limit) change({ budgetUsd: Number(draft) })
     setDraft(null)
   }
   return (
@@ -61,7 +61,7 @@ const MODES: Record<string, string> = {
 }
 
 export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: ThoughtLanes; onClose: () => void }) {
-  const { conversation, cast, judge, messages, scoreboard, whisper, setWhisper, live } = arena
+  const { conversation, cast, judge, messages, scoreboard, whispers, whisper, live } = arena
   const [writingTo, setWritingTo] = useState<string | null>(null)
   const [note, setNote] = useState('')
   if (!conversation) return null
@@ -85,7 +85,7 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
           {cast.map((p, seat) => {
             const said = spoken.filter((m) => m.personaId === p.id).reduce((n, m) => n + words(m.content), 0)
             const score = scoreboard?.totals[p.id]?.total ?? 0
-            const armed = whisper?.personaId === p.id
+            const armed = whispers[p.id]
             const bar = scoreboard ? score / best : total ? said / total : 0
             return (
               <li key={p.id} className={seatClass(seat)}>
@@ -108,10 +108,10 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
                   <div className="h-1 rounded-full bg-muted"><div className="h-1 rounded-full bg-[--c] transition-[width] duration-500" style={{ width: `${bar * 100}%` }} /></div>
                   {armed ? (
                     <div className="mt-2 rounded-xl border border-dashed border-input px-3 py-2 text-sm">
-                      <p>{whisper.note}</p>
+                      <p>{armed}</p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         Waiting for {p.name}’s next turn.{' '}
-                        <button type="button" className="underline underline-offset-2" onClick={() => setWhisper(null)}>Take it back</button>
+                        <button type="button" className="underline underline-offset-2" onClick={() => whisper(p.id, null)}>Take it back</button>
                       </p>
                     </div>
                   ) : writingTo === p.id ? (
@@ -119,7 +119,7 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
                       className="mt-2 space-y-2"
                       onSubmit={(e) => {
                         e.preventDefault()
-                        setWhisper({ personaId: p.id, note: note.trim() })
+                        whisper(p.id, note.trim())
                         setNote('')
                         setWritingTo(null)
                       }}
@@ -166,7 +166,7 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
             ) : (
               <Button
                 size="sm" variant="outline" className="mt-3 w-full"
-                disabled={arena.running || arena.judging || arena.turns === 0} onClick={arena.finalVerdict}
+                disabled={arena.going || arena.judging || arena.turns === 0} onClick={() => arena.send({ action: 'verdict' })}
               >
                 {arena.judging ? 'Judging' : 'Ask for the final verdict'}
               </Button>
