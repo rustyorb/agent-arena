@@ -35,6 +35,8 @@ interface Driver {
   loop?: Promise<void>; // settles when the current drive is over
   abort?: AbortController;
   wake?: () => void; // cuts the pause between turns short
+  pace?: (seconds: number) => void; // changes how long that pause is while it lasts
+  nextAt?: number;
   nudges: number; // so a wake-up just before the pause isn't missed
   listeners: Set<(event: RunEvent) => void>;
 }
@@ -99,6 +101,7 @@ export async function stateOf(id: string, run?: Run): Promise<RunState> {
     broadcast: r.broadcast ? JSON.parse(r.broadcast) : null,
     nextSpeakerId: r.nextSpeakerId,
     live: d.live,
+    nextAt: d.nextAt ? new Date(d.nextAt).toISOString() : null,
     judging: d.judging,
   };
 }
@@ -216,6 +219,7 @@ export async function command(
     case "set": {
       const note = cmd.broadcast?.trim();
       const chat = note ? await prisma.conversation.findUnique({ where: { id } }) : null;
+      if (cmd.delay !== undefined) d.pace?.(clampDelay(cmd.delay));
       await update(id, {
         ...(cmd.delay !== undefined && { delay: clampDelay(cmd.delay) }),
         ...(cmd.whispers && { whispers: JSON.stringify(cmd.whispers) }),
@@ -265,6 +269,27 @@ const sleep = (d: Driver, seconds: number, seen: number) =>
     }
     d.wake = done;
   });
+
+// The pause between turns. Changing the delay counts right away, from when the
+// last one stopped talking.
+async function breather(id: string, d: Driver, seconds: number, seen: number) {
+  if (d.nudges !== seen) return;
+  const began = Date.now();
+  let timer: NodeJS.Timeout;
+  const over = new Promise<void>((resolve) => {
+    d.wake = resolve;
+    d.pace = (s) => {
+      clearTimeout(timer);
+      d.nextAt = began + s * 1000;
+      timer = setTimeout(resolve, Math.max(0, d.nextAt - Date.now()));
+    };
+    d.pace(seconds);
+  });
+  emit(id, { type: "state", data: await stateOf(id) });
+  await over;
+  clearTimeout(timer!);
+  d.wake = d.pace = d.nextAt = undefined;
+}
 
 const RETRY_AFTER = [5, 20, 60];
 
@@ -352,7 +377,7 @@ async function keepTalking(id: string, d: Driver) {
         return;
       }
       if (left !== null) await update(id, { turnsLeft: left });
-      if (after.status === "running") await sleep(d, after.delay, nudges);
+      if (after.status === "running") await breather(id, d, after.delay, nudges);
     }
   } catch (error) {
     console.error(`Chat ${id} stopped:`, error);

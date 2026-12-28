@@ -66,7 +66,12 @@ function withNames(text: string, cast: CastMember[], speakerId: string, seen = n
   })
 }
 
-function Body({ item, children }: { item: ThreadItem; children: ReactNode }) {
+const Drawing = ({ children }: { children: string }) => (
+  <pre className="overflow-x-auto py-1 font-mono text-xs leading-tight">{children}</pre>
+)
+
+// `say` turns plain text into names, links and so on
+function Body({ item, say }: { item: ThreadItem; say: (text: string) => ReactNode }) {
   if (item.typing && !item.content) {
     return (
       <span className="typing flex gap-1 py-1.5" aria-label={`${item.personaName} is typing`}>
@@ -74,10 +79,22 @@ function Body({ item, children }: { item: ThreadItem; children: ReactNode }) {
       </span>
     )
   }
-  if (looksLikeAsciiArt(item.content)) {
-    return <pre className="overflow-x-auto font-mono text-xs leading-tight">{item.content}</pre>
+  // Drawings and code between ``` lines keep their shape. The last one may
+  // still be on its way.
+  const parts = item.content.split(/^[ \t]*```[^\n`]*(?:\n|$)/m)
+  if (parts.length > 1) {
+    return (
+      <div className="space-y-2">
+        {parts.map((part, i) => {
+          const text = i % 2 ? part.trimEnd() : part.trim()
+          if (!text.trim()) return null
+          return i % 2 ? <Drawing key={i}>{text}</Drawing> : <p key={i} className="whitespace-pre-wrap [overflow-wrap:anywhere]">{say(text)}</p>
+        })}
+      </div>
+    )
   }
-  return <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{children}</p>
+  if (looksLikeAsciiArt(item.content)) return <Drawing>{item.content}</Drawing>
+  return <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{say(item.content)}</p>
 }
 
 // What they thought, beside what they said. Follows along while it's written.
@@ -249,7 +266,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, notes, reading, 
                   <div className={cn('group/message flex justify-end gap-1', starts ? 'mt-3' : 'mt-1')}>
                     {menu}
                     <div className={cn('max-w-[82%] rounded-2xl bg-primary px-3.5 py-2 text-[15px] leading-relaxed text-primary-foreground md:max-w-[70%]', ends && 'rounded-br-md', heard)}>
-                      {editor || <Body item={item}>{withNames(item.content, [], HUMAN_ID)}</Body>}
+                      {editor || <Body item={item} say={(text) => withNames(text, [], HUMAN_ID)} />}
                       <time className="mt-0.5 block text-right text-[11px] opacity-80">{time(item.createdAt)}</time>
                     </div>
                   </div>
@@ -275,9 +292,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, notes, reading, 
                       </div>
                     )}
                     {editor || (
-                      <Body item={item}>
-                        {withLinks(item.content, sources, item.typing, (plain) => withNames(plain, cast, item.personaId, named))}
-                      </Body>
+                      <Body item={item} say={(text) => withLinks(text, sources, item.typing, (plain) => withNames(plain, cast, item.personaId, named))} />
                     )}
                     {!item.typing && <SourceRow sources={sources} />}
                     <Lookups lookups={readList<Lookup>(item.lookups)} typing={item.typing} />

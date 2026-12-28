@@ -9,7 +9,7 @@ import { startTime } from '@/components/chat/thread'
 import { useToast } from '@/hooks/use-toast'
 import { useTheme } from '@/lib/theme-context'
 import { HUMAN_ID, NARRATOR_ID } from '@/lib/outsiders'
-import { CHANGED_EVENT } from '@/lib/use-arena'
+import { CHANGED_EVENT, readable } from '@/lib/use-arena'
 import { cn } from '@/lib/utils'
 
 interface ListedChat {
@@ -118,7 +118,7 @@ export function Sidebar({ className }: { className?: string }) {
                     </time>
                   </span>
                   <span className="block truncate text-sm text-muted-foreground group-focus-within:pr-7 group-hover:pr-7 [@media(hover:none)]:pr-7">
-                    {c.run?.status === 'scheduled' && c.run.startAt ? `Starts ${startTime(c.run.startAt, 'short')}` : last ? `${last.personaId === NARRATOR_ID ? '' : last.personaId === HUMAN_ID ? 'You: ' : `${last.personaName}: `}${last.content.replace(/\*\*/g, '')}` : c.topic}
+                    {c.run?.status === 'scheduled' && c.run.startAt ? `Starts ${startTime(c.run.startAt, 'short')}` : last ? `${last.personaId === NARRATOR_ID ? '' : last.personaId === HUMAN_ID ? 'You: ' : `${last.personaName}: `}${last.content.replace(/\*\*/g, '')}` : readable(c.topic)}
                   </span>
                 </span>
               </Link>

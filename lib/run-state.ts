@@ -29,6 +29,7 @@ export interface RunState {
   broadcast: Broadcast | null;
   nextSpeakerId: string | null;
   live: LiveTurn | null;
+  nextAt: string | null; // when the pause between turns is over
   judging: boolean;
 }
 

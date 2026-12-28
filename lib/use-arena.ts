@@ -96,6 +96,14 @@ export const postJson = async (url: string, body: unknown, method = 'POST') => {
   return res.json()
 }
 
+// Gets a new chat going before its page opens. If that fails they can still
+// press Start there, which says what's wrong.
+export const startChat = (id: string) =>
+  postJson(`/api/conversations/${id}/run`, { action: 'start', ...requestSettings() }).catch(() => {})
+
+// Some topics are notes to the models, marked the way they know it
+export const readable = (topic: string) => topic.replace(/<\/?OOC>/gi, '')
+
 // Everything a conversation screen can do, with no opinion on how it looks.
 // The server drives the chat; this watches, and passes on what the user wants.
 // A replay reads aloud what it shows, not what's being said meanwhile. A quiet

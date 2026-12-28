@@ -13,7 +13,7 @@ import type { Arena } from '@/lib/use-arena'
 import { dollars } from '@/lib/pricing'
 import { isAgent } from '@/lib/providers/directory'
 import { isOutsider } from '@/lib/outsiders'
-import { ArenaMessage, paidHere, spendOf } from '@/lib/use-arena'
+import { ArenaMessage, paidHere, readable, spendOf } from '@/lib/use-arena'
 import { leader, MARKS } from '@/lib/verdict'
 
 const spent = (all: ArenaMessage[], provider: string) => {
@@ -212,7 +212,7 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
         <Budget arena={arena} />
 
         <section className="space-y-4 border-t pt-4 text-sm">
-          <Changeable label="What they’re talking about" value={conversation.topic} onSave={(topic) => change({ topic })} required />
+          <Changeable label="What they’re talking about" value={readable(conversation.topic)} onSave={(topic) => change({ topic })} required />
           <label className="block space-y-1.5">
             <span className="font-semibold">How they take turns</span>
             <select value={conversation.mode} onChange={(e) => change({ mode: e.target.value })} className="h-9 w-full rounded-md border border-input bg-background px-2">

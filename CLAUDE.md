@@ -81,6 +81,8 @@ Claude Code, Codex, Grok and Gemini CLI as personas, on the logins of the comput
 A chat runs on the server with one loop per chat. Pages only watch and send commands, so closing one changes nothing.
 
 - **Watching:** `GET /api/conversations/[id]/live` streams `RunEvent`s, starting with the full state including the turn in progress. **Steering:** `POST .../run` takes a `RunCommand`. Both shapes are in `lib/run-state.ts`
+- **The wait between turns** (`Run.delay`) can be changed while it lasts: `breather()` counts from when the last speaker stopped, and `nextAt` in the state is what the countdown shows
+- A new chat starts by itself: `startChat()` in `lib/use-arena.ts` runs before its page opens
 - **Pause** lets the speaker finish. **Stop** aborts mid-word, and an unfinished turn isn't saved
 - The `Run` row holds everything needed to go on after a restart, **except API keys, which stay in memory**, each tied to the address it came with: a key is never sent anywhere else. `instrumentation.ts` starts a check every 10 seconds that picks up runs whose heartbeat stopped, and starts scheduled ones. A run missing a key takes it from `<PROVIDER>_API_KEY` or waits; the sidebar offers the browser's keys to waiting runs
 - **Kill switch:** `lib/stop-everything.ts` stops every chat that is going, due or being read along with, through `/api/runs/stop`. A chat's own Stop leaves the reading along alone, or the last turn would never get its label. `components/stop-everything.tsx` is the strip on top of every page, there only while it has something to stop. A status written after an `await` in `runner.ts` needs a `signal.aborted` check right before it, or it can undo a Stop
