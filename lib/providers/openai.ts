@@ -1,4 +1,16 @@
 import { AIProvider, Model, ChatConfig } from "./types";
+import { postDroppingRejected, thinkingTokenBudget } from "./http";
+
+// GET /models lists everything the key can touch. Keep the text models that
+// answer on /chat/completions: no media models, and no -pro / -codex / -cyber
+// variants, which are Responses-API only.
+const CHAT_MODEL = /^(ft:)?(gpt-|chat-latest|o\d)/;
+const NOT_CHAT =
+  /image|audio|realtime|transcribe|translate|whisper|tts|live|search|instruct|rosalind|deep-research|-(pro|codex|cyber)\b/;
+
+// GPT-5 and later, and the o-series, reason before answering and reject
+// sampling params.
+const REASONING_MODEL = /^(ft:)?(gpt-([5-9]|\d\d)|o\d)/;
 
 export const openai: AIProvider = {
   name: "OpenAI",
@@ -26,7 +38,7 @@ export const openai: AIProvider = {
       if (!res.ok) return [];
       const data = await res.json();
       return (data.data || [])
-        .filter((m: any) => m.id.includes("gpt"))
+        .filter((m: any) => CHAT_MODEL.test(m.id) && !NOT_CHAT.test(m.id))
         .map((m: any) => ({
           id: m.id,
           name: m.id,
@@ -40,24 +52,32 @@ export const openai: AIProvider = {
   async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<string> {
     if (!apiKey) throw new Error("API key required");
 
-    const res = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const reasoning = REASONING_MODEL.test(config.model);
+    const sampling = {
+      temperature: config.temperature ?? 0.7,
+      ...(config.frequencyPenalty ? { frequency_penalty: config.frequencyPenalty } : {}),
+      ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
+    };
+
+    const res = await postDroppingRejected(
+      "OpenAI",
+      `${this.baseUrl}/chat/completions`,
+      { Authorization: `Bearer ${apiKey}` },
+      {
         model: config.model,
         messages: config.messages,
-        temperature: config.temperature ?? 0.7,
-        max_tokens: config.maxTokens ?? 1024,
-        ...(config.frequencyPenalty ? { frequency_penalty: config.frequencyPenalty } : {}),
-        ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
+        max_completion_tokens: reasoning
+          ? thinkingTokenBudget(config.maxTokens)
+          : config.maxTokens ?? 1024,
+        ...(reasoning ? {} : sampling),
         stream: true,
-      }),
-    });
-
-    if (!res.ok) throw new Error(`OpenAI error: ${res.status}`);
+      },
+      {
+        temperature: /temperature/i,
+        frequency_penalty: /frequency_penalty/i,
+        presence_penalty: /presence_penalty/i,
+      }
+    );
     if (!res.body) throw new Error("No response body");
 
     const reader = res.body.getReader();

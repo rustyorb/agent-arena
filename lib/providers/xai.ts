@@ -49,8 +49,7 @@ export const xai: AIProvider = {
         messages: config.messages,
         temperature: config.temperature ?? 0.7,
         max_tokens: config.maxTokens ?? 1024,
-        ...(config.frequencyPenalty ? { frequency_penalty: config.frequencyPenalty } : {}),
-        ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
+        // No frequency/presence penalties: current Grok models answer them with a 400
         stream: true,
       }),
     });

@@ -15,7 +15,7 @@ const PERSONA_TEMPLATES = [
     temperature: 0.7,
     position: "questioner",
     provider: "anthropic",
-    model: "claude-3-5-sonnet-20241022"
+    model: "claude-sonnet-5-5"
   },
   {
     name: "Devil's Advocate",
@@ -24,7 +24,7 @@ const PERSONA_TEMPLATES = [
     temperature: 0.8,
     position: "opposition",
     provider: "anthropic",
-    model: "claude-3-5-sonnet-20241022"
+    model: "claude-sonnet-5-5"
   },
   {
     name: "Neutral Moderator",
@@ -33,7 +33,7 @@ const PERSONA_TEMPLATES = [
     temperature: 0.5,
     position: "moderator",
     provider: "anthropic",
-    model: "claude-3-5-sonnet-20241022"
+    model: "claude-sonnet-5-5"
   },
   {
     name: "Creative Writer",
@@ -42,7 +42,7 @@ const PERSONA_TEMPLATES = [
     temperature: 0.9,
     position: null,
     provider: "anthropic",
-    model: "claude-3-5-sonnet-20241022"
+    model: "claude-sonnet-5-5"
   },
   {
     name: "Data Scientist",
@@ -51,7 +51,7 @@ const PERSONA_TEMPLATES = [
     temperature: 0.4,
     position: null,
     provider: "anthropic",
-    model: "claude-3-5-sonnet-20241022"
+    model: "claude-sonnet-5-5"
   },
   {
     name: "Comedian",
@@ -60,7 +60,7 @@ const PERSONA_TEMPLATES = [
     temperature: 1.0,
     position: null,
     provider: "anthropic",
-    model: "claude-3-5-sonnet-20241022"
+    model: "claude-sonnet-5-5"
   }
 ];
 

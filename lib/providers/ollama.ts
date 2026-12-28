@@ -31,20 +31,18 @@ export const ollama: AIProvider = {
   },
 
   async *chat(config: ChatConfig): AsyncGenerator<string> {
-    // Convert to Ollama format
-    const systemMsg = config.messages.find((m) => m.role === "system");
-    const otherMsgs = config.messages.filter((m) => m.role !== "system");
-
     const res = await fetch(`${this.baseUrl}/api/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         model: config.model,
-        messages: otherMsgs.map((m) => ({
+        // The persona prompt stays in here as the `system` message: /api/chat
+        // has no top-level `system` field and silently drops one.
+        messages: config.messages.map((m) => ({
           role: m.role,
           content: m.content,
         })),
-        ...(systemMsg && { system: systemMsg.content }),
+        think: false,
         options: {
           temperature: config.temperature ?? 0.7,
           num_predict: config.maxTokens ?? 1024,

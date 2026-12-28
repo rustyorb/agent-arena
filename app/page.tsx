@@ -59,9 +59,9 @@ export default function Home() {
           <Card>
             <CardHeader>
               <Zap className="h-8 w-8 mb-2 text-primary" />
-              <CardTitle>6 AI Providers</CardTitle>
+              <CardTitle>7 AI Providers</CardTitle>
               <CardDescription>
-                OpenRouter, Anthropic, OpenAI, X.AI, LM Studio, and Ollama support
+                OpenRouter, Anthropic, OpenAI, X.AI, OpenClaw, LM Studio, and Ollama support
               </CardDescription>
             </CardHeader>
           </Card>
