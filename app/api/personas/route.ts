@@ -33,6 +33,7 @@ export async function POST(request: Request) {
         maxTokens: body.maxTokens ?? 1024,
         provider: body.provider,
         model: body.model,
+        folder: body.folder || null,
       },
     })
 

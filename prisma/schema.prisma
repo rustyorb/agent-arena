@@ -18,6 +18,7 @@ model Persona {
   maxTokens    Int      @default(1024)
   provider     String
   model        String
+  folder       String?  // for agent personas: name of the ARENA_FOLDERS entry they may read
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -35,6 +36,7 @@ model Conversation {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   messages  Message[]
+  sessions  AgentSession[]
 }
 
 model Message {
@@ -52,6 +54,18 @@ model Message {
   outputTokens   Int?
   costUsd        Float?       // null = unknown price, 0 = free
   createdAt      DateTime     @default(now())
+}
+
+// An agent persona's own running session in one chat, so it only has to be told
+// what it missed
+model AgentSession {
+  conversationId String
+  personaId      String
+  sessionId      String
+  lastMessageId  String // its latest message; if that changes, the session is stale
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, personaId])
 }
 
 model ApiKey {

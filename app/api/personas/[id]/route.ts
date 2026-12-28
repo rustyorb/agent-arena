@@ -50,8 +50,12 @@ export async function PUT(
         maxTokens: body.maxTokens ?? 1024,
         provider: body.provider,
         model: body.model,
+        folder: body.folder || null,
       },
     })
+
+    // Agents don't re-read their instructions mid-session
+    await prisma.agentSession.deleteMany({ where: { personaId: id } })
 
     return NextResponse.json(persona)
   } catch (error) {

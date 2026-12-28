@@ -1,3 +1,4 @@
+import { agentProviders } from "../agents";
 import { anthropic } from "./anthropic";
 import { createCompatProvider } from "./compat";
 import { DIRECTORY } from "./directory";
@@ -11,6 +12,7 @@ import { xai } from "./xai";
 
 export const providers: Record<string, AIProvider> = {
   openrouter, anthropic, openai, xai, openclaw, lmstudio, ollama,
+  ...agentProviders,
   ...Object.fromEntries(
     DIRECTORY.filter((p) => !p.own).map((p) => [p.id, createCompatProvider(p.id, p.name, p.url, p.key === "required")])
   ),
@@ -22,7 +24,7 @@ export function resolveProvider(id: string, baseUrl?: string): AIProvider | unde
   const url = baseUrl?.trim().replace(/\/+$/, "");
   const info = DIRECTORY.find((p) => p.id === id);
   if (!info) return url ? createCompatProvider(id, id, url, false) : undefined;
-  if (!url) return providers[id];
+  if (!url || info.agent) return providers[id];
   // The hand-written ones read `this.baseUrl`, so a shallow copy is enough
   return info.own ? { ...providers[id], baseUrl: url } : createCompatProvider(id, info.name, url, info.key === "required");
 }

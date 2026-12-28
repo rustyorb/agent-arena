@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ArrowLeft, Save, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { Face } from '@/components/chat/face'
-import { DIRECTORY, providerName } from '@/lib/providers/directory'
+import { DIRECTORY, isAgent, providerName } from '@/lib/providers/directory'
 import { honorsTemperature } from '@/lib/providers/knobs'
 import { Effort, EFFORTS } from '@/lib/providers/types'
 import { cn } from '@/lib/utils'
@@ -25,6 +25,7 @@ interface PersonaForm {
   maxTokens: number
   provider: string
   model: string
+  folder: string | null
 }
 
 const EFFORT_NOTES: Record<Effort, string> = {
@@ -82,16 +83,19 @@ export default function PersonaEditorPage() {
     maxTokens: 1024,
     provider: 'openai',
     model: 'gpt-6.2-sol',
+    folder: null,
   })
 
   const [availableModels, setAvailableModels] = useState<Array<{ provider: string; models: any[] }>>([])
   const [saving, setSaving] = useState(false)
+  const [folders, setFolders] = useState<string[]>([])
 
   // Persona Forge state
   const [seed, setSeed] = useState('')
   const [forging, setForging] = useState(false)
 
   useEffect(() => {
+    fetch('/api/folders').then((res) => res.json()).then(setFolders).catch(() => {})
     loadModels()
     if (!isNew) {
       loadPersona()
@@ -398,6 +402,25 @@ export default function PersonaEditorPage() {
                   </select>
                 </div>
               </div>
+
+              {isAgent(form.provider) && (
+                <div className="space-y-2">
+                  <Label htmlFor="folder">Can read</Label>
+                  <select
+                    id="folder"
+                    value={form.folder ?? ''}
+                    onChange={(e) => setForm({ ...form, folder: e.target.value || null })}
+                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="">Nothing, it only talks</option>
+                    {folders.map((name) => <option key={name} value={name}>{name}</option>)}
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    Give it a folder and it can look things up mid-argument. It can never change anything.
+                    {folders.length === 0 && ' Folders are listed in ARENA_FOLDERS, in the .env file on the computer running this.'}
+                  </p>
+                </div>
+              )}
 
               <div className="space-y-2">
                 <Label id="effort-label">Effort</Label>

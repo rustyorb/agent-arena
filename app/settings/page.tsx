@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { DIRECTORY } from "@/lib/providers/directory";
+import { DIRECTORY, isAgent } from "@/lib/providers/directory";
 import { ConductorSettings, DEFAULT_CONDUCTOR, resolveConductor } from "@/lib/conductor";
 
 type ProviderStatus = "unconfigured" | "testing" | "valid" | "invalid";
@@ -24,6 +24,7 @@ interface ProviderConfig {
   defaultUrl: string;
   modelCount: number;
   isCustom?: boolean;
+  isAgent?: boolean; // a program on the server, on the user's own plan
 }
 
 // User-defined OpenAI-compatible providers (vLLM, LocalAI, text-gen-webui, ...)
@@ -38,6 +39,7 @@ const INITIAL_PROVIDERS: ProviderConfig[] = DIRECTORY.map((p) => ({
   name: p.name,
   requiresKey: p.key === "required",
   optionalKey: p.key === "optional",
+  isAgent: p.agent,
   status: "unconfigured",
   key: "",
   url: p.url,
@@ -124,7 +126,7 @@ export default function SettingsPage() {
   };
 
   const checkLocalProviders = async (urls: Record<string, string>) => {
-    for (const id of ["lmstudio", "ollama"]) {
+    for (const id of ["lmstudio", "ollama", ...DIRECTORY.filter((p) => p.agent).map((p) => p.id)]) {
       try {
         const res = await fetch(`/api/validate/${id}`, {
           method: "POST",
@@ -132,6 +134,8 @@ export default function SettingsPage() {
           body: JSON.stringify({ apiUrl: urls[id] || DIRECTORY.find((p) => p.id === id)!.url }),
         });
         const data = await res.json();
+        // Installed is all an agent needs to be, so it's ready to pick right away
+        if (data.valid && isAgent(id)) localStorage.setItem(`models-${id}`, JSON.stringify(data.models));
         setProviders((prev) =>
           prev.map((p) =>
             p.id === id
@@ -188,7 +192,7 @@ export default function SettingsPage() {
 
         toast({ title: "Success", description: `${provider.name} connected! Found ${data.modelCount} models.` });
       } else {
-        toast({ title: "Error", description: `${provider.name} did not accept that. Check the key and the address.`, variant: "destructive" });
+        toast({ title: "Error", description: `${provider.isAgent ? `${provider.name} isn't installed on the computer running Agent Arena.` : `${provider.name} did not accept that. Check the key and the address.`}`, variant: "destructive" });
       }
     } catch (err) {
       setProviders((prev) =>
@@ -317,6 +321,8 @@ export default function SettingsPage() {
               <CardDescription>
                 {provider.isCustom
                   ? "Custom OpenAI-compatible"
+                  : provider.isAgent
+                    ? "Installed here, and runs on your own plan. No key."
                   : provider.requiresKey
                     ? "Requires API key"
                     : provider.optionalKey
@@ -345,7 +351,7 @@ export default function SettingsPage() {
                   </Button>
                 </div>
               )}
-              <div>
+              {!provider.isAgent && <div>
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-xs text-muted-foreground">API URL</span>
                   {provider.url !== provider.defaultUrl && (
@@ -364,7 +370,7 @@ export default function SettingsPage() {
                   value={provider.url}
                   onChange={(e) => updateUrl(provider.id, e.target.value)}
                 />
-              </div>
+              </div>}
               <Button
                 onClick={() => testProvider(provider.id)}
                 disabled={provider.status === "testing" || (provider.requiresKey && !provider.key)}

@@ -1,4 +1,4 @@
-import { DIRECTORY } from "./directory";
+import { DIRECTORY, isAgent } from "./directory";
 
 // Which settings still do something on which model. Safe to import in the browser.
 
@@ -7,7 +7,7 @@ import { DIRECTORY } from "./directory";
 export const OPENAI_REASONING = /^(ft:)?(gpt-([5-9]|\d\d)|o\d)/;
 
 export const honorsTemperature = (provider: string, model: string) =>
-  provider !== "anthropic" && !(provider === "openai" && OPENAI_REASONING.test(model));
+  provider !== "anthropic" && !isAgent(provider) && !(provider === "openai" && OPENAI_REASONING.test(model));
 
 // Context window, in tokens. Cautious where we can't be sure: overshooting
 // fails the turn, undershooting only forgets a little early.
@@ -24,6 +24,7 @@ export function contextWindow(provider: string, model: string, localContext: num
       return localContext;
     default:
       // Hosted providers that publish sizes are looked up before this
+      if (isAgent(provider)) return 400_000;
       return DIRECTORY.some((p) => p.id === provider) ? 128_000 : localContext;
   }
 }

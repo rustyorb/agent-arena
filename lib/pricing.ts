@@ -77,7 +77,7 @@ const PRICES: Record<string, Array<[RegExp, Price]>> = {
   ],
 };
 
-const FREE = new Set(["ollama", "lmstudio"]);
+const FREE = new Set(["ollama", "lmstudio", "claude-code", "codex-cli", "grok-cli", "gemini-cli"]);
 
 // null means we don't know, which is not the same as free
 export function priceOf(provider: string, model: string): Price | null {

@@ -32,6 +32,10 @@ export interface ChatConfig {
   contextTokens?: number; // room to ask a local server for
   temperature?: number;
   maxTokens?: number;
+  // For agent personas: the session to pick up again and what was said since
+  // they last spoke, and a folder they may read
+  session?: { id: string; sinceLast: string };
+  folder?: string;
   // Anti-repetition sampling penalties (0-2). Applied by OpenAI-compatible
   // providers and Ollama; ignored where unsupported (Anthropic, OpenAI, X.AI,
   // OpenClaw).
@@ -43,7 +47,8 @@ export interface ChatConfig {
 export type ChatEvent =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
-  | { type: "usage"; usage: Usage };
+  | { type: "usage"; usage: Usage }
+  | { type: "session"; id: string };
 
 export interface AIProvider {
   name: string;

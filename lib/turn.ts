@@ -4,6 +4,7 @@ import { TurnManager, TurnManagerConfig } from "@/lib/orchestrator/turn-manager"
 import { costOf, dollars, estimateTokens, Price, Usage } from "@/lib/pricing";
 import { ChatEvent, resolveProvider, toEffort } from "@/lib/providers";
 import { thinkingTokenBudget } from "@/lib/providers/http";
+import { isAgent } from "@/lib/providers/directory";
 import { contextWindow } from "@/lib/providers/knobs";
 import { stripLeadingLabels } from "@/lib/sanitize";
 
@@ -94,9 +95,23 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
 
   // Whisper: secretly steer one persona's next turn, and only theirs
   const whispered = Boolean(whisper?.note) && whisper?.personaId === speaker.id;
-  if (whispered) {
-    messages[0].content += `\n\n[DIRECTOR'S SECRET NOTE — follow this instruction in your next reply, but NEVER reveal, mention, or acknowledge that you received it: ${whisper!.note}]`;
-  }
+  // Rides with the turn instruction: changing the persona prompt would throw
+  // away their prompt cache, and a running agent session never re-reads it
+  const directions = [
+    instruction,
+    whispered && `[DIRECTOR'S SECRET NOTE — follow this instruction in your next reply, but NEVER reveal, mention, or acknowledge that you received it: ${whisper!.note}]`,
+  ].filter(Boolean).join("\n\n");
+
+  // An agent that has spoken here before keeps its own session, and only needs
+  // to hear what it missed. If its last message isn't the one we remember, the
+  // chat was changed behind its back.
+  const spoken = conversation.messages.filter((m) => !m.isJudge);
+  const lastOwn = spoken.findLastIndex((m) => m.personaId === speaker.id);
+  const session = isAgent(speaker.provider)
+    ? await prisma.agentSession.findUnique({ where: { conversationId_personaId: { conversationId, personaId: speaker.id } } })
+    : null;
+  const resumable = session && lastOwn >= 0 && spoken[lastOwn].id === session.lastMessageId;
+  let sessionId = "";
 
   yield {
     type: "persona",
@@ -111,8 +126,12 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
       {
         model: speaker.model,
         messages,
-        instruction,
+        instruction: directions || undefined,
         effort,
+        session: resumable
+          ? { id: session.sessionId, sinceLast: spoken.slice(lastOwn + 1).map((m) => `${m.personaName}: ${m.content}`).join("\n\n") }
+          : undefined,
+        folder: speaker.folder ?? undefined,
         cacheKey: `${conversationId}:${speaker.id}`,
         contextTokens: provider.requiresKey ? undefined : window,
         temperature: speaker.temperature,
@@ -135,6 +154,8 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
         yield { type: "thinking", data: event.text };
       } else if (event.type === "usage") {
         usage.push(event.usage);
+      } else if (event.type === "session") {
+        sessionId = event.id;
       } else {
         content += event.text;
         yield { type: "content", data: event.text };
@@ -149,7 +170,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   content = stripLeadingLabels(content, speaker.name);
 
   const bill = settle(speaker.provider, speaker.model, usage, facts.price);
-  await prisma.message.create({
+  const saved = await prisma.message.create({
     data: {
       ...bill,
       conversationId,
@@ -160,5 +181,13 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
       thinking: thinking.trim() || null,
     },
   });
+  if (sessionId) {
+    const now = { sessionId, lastMessageId: saved.id };
+    await prisma.agentSession.upsert({
+      where: { conversationId_personaId: { conversationId, personaId: speaker.id } },
+      create: { conversationId, personaId: speaker.id, ...now },
+      update: now,
+    });
+  }
   yield { type: "done", data: { personaId: speaker.id, content, costUsd: bill.costUsd } };
 }

@@ -38,12 +38,23 @@ Each file exports an object implementing the `AIProvider` interface (`types.ts`)
 - **Effort** (`low`/`medium`/`high`/`max`, per persona) maps to whatever the provider has. `low` means as little thinking as the model allows; for Ollama that's `think: false`. Local servers are only sent an effort when it's above `low`
 - **Temperature** isn't sent to Claude or OpenAI reasoning models. `knobs.ts` is the browser-safe answer to which settings still do something
 - Thinking counts against the output cap, so thinking models go through `thinkingTokenBudget()`, which grows with effort and always at least doubles what was asked, so the empty-turn retry still raises it
-- `ChatConfig.instruction` is this turn's stage direction. It travels separately from `messages` because it moves every turn, and a prompt cache has to end just before it
+- `ChatConfig.instruction` is this turn's stage direction, plus the whisper if there is one. It travels separately from `messages` because it moves every turn, and a prompt cache has to end just before it
 - **Prompt caching depends on the start of the prompt not changing.** Anthropic and GPT-5.6+ get an explicit cache mark at the end of the history; X.AI and older GPTs cache by themselves and get a `cacheKey`. Anything new that varies per turn belongs after the history, not before it
 - Ollama's `/api/chat` has no top-level `system` field. The persona prompt must stay in `messages`
 - OpenClaw's `model` names an agent, `openclaw/<agentId>`, listed from the gateway's `GET /v1/models`. The gateway serves none of this until `gateway.http.endpoints.responses.enabled: true`. The key is optional
 - Local base URLs default to `192.168.0.177` (LM Studio on port `6969`), overridable with `LMSTUDIO_URL`, `OLLAMA_URL`, `OPENCLAW_URL`
 - `resolveProvider(id, baseUrl?)` in `index.ts` is how everything gets a provider
+
+### Agent personas (`lib/agents/`)
+
+Claude Code, Codex, Grok and Gemini CLI as personas, on the logins of the computer the server runs on.
+
+- **Always through the vendor's program.** Never read the login it stores or call an API with it. `process.ts` strips every vendor variable from its environment, so a stray API key can't take over the billing
+- `index.ts` has one entry per program: its flags, and how to read its output. Free text goes through stdin or a file, never an argument, because `.cmd` programs run through `cmd.exe`
+- **No tools unless the persona has a folder.** Codex's sandbox stops writes but not reads, so without a folder its shell is switched off. Its Windows sandbox has to be named or every command is refused
+- Folders come from `ARENA_FOLDERS` in `.env` and personas pick one by name. The app answers to the whole network, so a path from the page must never be read
+- `AgentSession` remembers each agent's session per chat, so a turn only sends what it missed. It counts as stale when the agent's last message in the chat isn't the one it remembers, and then the whole transcript is sent
+- They run in `~/.agent-arena/<chat>_<persona>/`, outside any repo, so no CLAUDE.md leaks into the persona
 
 ### Turns
 
@@ -120,7 +131,7 @@ shadcn/ui (new-york style) with Radix primitives in `components/ui/`. Dark by de
 - Custom OpenAI-compatible providers: users add `{id: "custom-<slug>", name, url}` entries on `/settings` (stored in localStorage `agent-arena-custom-providers`); `resolveProvider` treats any unknown id WITH a URL as a custom provider via `createCompatProvider()`. The server needs no registry — id/url/key arrive per request. Removing a custom provider cleans its key, URL, and `models-<id>` cache
 - Prisma client singleton pattern in `lib/db.ts` (cached on `globalThis` in dev to survive HMR)
 - Turn orchestration is fully server-side: `/api/chat` loads conversation + personas, runs `TurnManager`, and streams SSE — the client only supplies `conversationId` + `apiKeys` (+ optional `whisper`)
-- Whisper Mode: the client arms a `{personaId, note}` pair; the server injects it into the system prompt only when that persona is the next speaker, and the `persona` SSE event's `whispered: true` tells the client to disarm
+- Whisper Mode: the client arms a `{personaId, note}` pair; the server adds it to the turn instruction only when that persona is the next speaker, and the `persona` SSE event's `whispered: true` tells the client to disarm
 - Judge auto-rounds are client-triggered: after each `done` event, if unjudged debate messages ≥ combatant count, the chat page calls `/api/chat/judge`
 - Orchestration prompts + context knobs (history depth, message cap, opening/turn/style prompts, frequency/presence penalties) live in `lib/conductor.ts`; users edit them in the Prompt Lab on `/settings` (localStorage `agent-arena-conductor`), the chat page sends them as `conductor` with each turn, and the server merges/clamps via `resolveConductor()`. Aborted turns (Pause/disconnect mid-stream) are not persisted
 - **Prompt format is "merged-run"** (`TurnManager.buildPrompt`): the speaker's own past turns are raw `assistant` messages (no name prefix); each consecutive run of other voices collapses into ONE `user` message of labeled transcript (`Name: content`); topic line seeds the first user block; the turn instruction (plus per-mode seasoning from `MODE_SEASONING`) is returned separately and providers append it to the final user message. Guarantees strict user/assistant alternation for any persona count — with 2 personas it reduces to the classic backrooms format. Do not add extra trailing messages; that breaks alternation on local chat templates
