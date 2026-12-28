@@ -1,6 +1,7 @@
 import { NARRATOR_ID } from '../outsiders'
 import { estimateTokens } from '../pricing'
 import { ChatMessage } from '../providers/types'
+import { asHeard, asSaid } from '../sources'
 import { ConductorSettings, DEFAULT_CONDUCTOR, MODE_SEASONING } from '../conductor'
 
 export interface Message {
@@ -9,6 +10,7 @@ export interface Message {
   personaName: string
   model: string
   content: string
+  sources?: string | null
   createdAt: Date
 }
 
@@ -95,9 +97,9 @@ export class TurnManager {
     for (const msg of recentHistory) {
       const own = msg.personaId === persona.id
       const text =
-        own ? msg.content
+        own ? asSaid(msg)
         : msg.personaId === NARRATOR_ID ? `[Scene: ${msg.content}]`
-        : `${msg.personaName}: ${msg.content}`
+        : `${msg.personaName}: ${asHeard(msg)}`
       const last = blocks[blocks.length - 1]
       // Same side twice in a row happens on both: someone can be told to go again
       if (last && last.own === own) {
@@ -111,7 +113,7 @@ export class TurnManager {
     // possible so the sequence always starts user-first with no doubled roles.
     let topicLine = `[The conversation topic: "${this.topic}"]`
     const opening = this.history.slice(0, forgotten).find(m => m.personaId === persona.id)
-    if (opening) topicLine += `\n\n[Earlier parts of the conversation are left out. You opened with: "${opening.content}"]`
+    if (opening) topicLine += `\n\n[Earlier parts of the conversation are left out. You opened with: "${asSaid(opening)}"]`
     if (!blocks[0].own) {
       blocks[0].content = `${topicLine}\n\n${blocks[0].content}`
     } else {
@@ -143,7 +145,7 @@ export class TurnManager {
     const history = historyDepth ? this.history.slice(-historyDepth) : this.history
     if (!room) return history
 
-    const sizes = history.map(m => estimateTokens(m.personaName + m.content))
+    const sizes = history.map(m => estimateTokens(m.personaName + asHeard(m)))
     const total = sizes.reduce((a, b) => a + b, 0)
     if (total <= room) return history
 

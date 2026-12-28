@@ -35,6 +35,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+# MCP servers for personas (see mcp.example.json)
+/mcp.json
+
 # prisma
 prisma/dev.db
 prisma/dev.db-journal

@@ -46,7 +46,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
   const items: ThreadItem[] = speaker
     ? [...messages, {
         id: 'live', personaId: speaker.id, personaName: speaker.name, model: speaker.model,
-        content: live!.content, thinking: live!.thinking, isJudge: false, createdAt: live!.startedAt, typing: true,
+        content: live!.content, thinking: live!.thinking, isJudge: false, createdAt: live!.startedAt, typing: true, lookups: JSON.stringify(live!.lookups),
       }]
     : messages
   const exportUrl = (format: string) => `/api/conversations/${conversation.id}/export?format=${format}`
@@ -61,7 +61,7 @@ export function GroupChat({ arena }: { arena: Arena }) {
             <span className="min-w-0">
               <span className="block truncate font-semibold">{conversation.title}</span>
               <span className="block truncate text-sm text-muted-foreground" role="status">
-                {speaker ? `${speaker.name} is ${live!.thinking && !live!.content ? 'thinking' : 'typing'}…` : judging ? `${judge?.name} is judging the round…` : run?.status === 'running' ? 'Talking among themselves' : cast.map((p) => p.name).join(', ')}
+                {speaker ? `${speaker.name} is ${live!.lookups.at(-1)?.status === 'running' ? 'looking something up' : live!.thinking && !live!.content ? 'thinking' : 'typing'}…` : judging ? `${judge?.name} is judging the round…` : run?.status === 'running' ? 'Talking among themselves' : cast.map((p) => p.name).join(', ')}
               </span>
             </span>
           </button>

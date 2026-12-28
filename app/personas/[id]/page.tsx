@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ArrowLeft, Save, Sparkles } from 'lucide-react'
 import Link from 'next/link'
 import { Face } from '@/components/chat/face'
+import { LookupSettings } from '@/components/lookup-settings'
 import { DIRECTORY, providerName, readsFolders } from '@/lib/providers/directory'
 import { honorsTemperature } from '@/lib/providers/knobs'
 import { Effort, EFFORTS } from '@/lib/providers/types'
@@ -28,6 +29,8 @@ interface PersonaForm {
   provider: string
   model: string
   folder: string | null
+  webSearch: boolean
+  mcpServers: string | null
 }
 
 function Writer({ field, seeded, busy, disabled, onWrite, onUndo }: {
@@ -106,6 +109,8 @@ export default function PersonaEditorPage() {
     provider: 'openai',
     model: 'gpt-6.2-sol',
     folder: null,
+    webSearch: false,
+    mcpServers: null,
   })
 
   const [availableModels, setAvailableModels] = useState<Array<{ provider: string; models: any[] }>>([])
@@ -487,6 +492,12 @@ export default function PersonaEditorPage() {
                   </p>
                 </div>
               )}
+
+              <LookupSettings
+                provider={form.provider} name={form.name} value={form}
+                folder={readsFolders(form.provider) ? form.folder : null}
+                onChange={(choice) => setForm({ ...form, ...choice })}
+              />
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between"><Label id="effort-label">Effort</Label>{writer('effort')}</div>

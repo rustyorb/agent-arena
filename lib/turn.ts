@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import type { Message } from "@/lib/generated/prisma/client";
 import { ConductorSettings, resolveConductor } from "@/lib/conductor";
 import { TurnManager, TurnManagerConfig } from "@/lib/orchestrator/turn-manager";
+import { meansFor } from "@/lib/lookups";
 import { NARRATOR_ID } from "@/lib/outsiders";
 import { costOf, dollars, estimateTokens, Price, promptCost, Usage } from "@/lib/pricing";
 import { resolveProvider, toEffort } from "@/lib/providers";
@@ -10,6 +11,8 @@ import { replyBudget } from "@/lib/providers/http";
 import { isAgent, isLocal } from "@/lib/providers/directory";
 import { contextWindow } from "@/lib/providers/knobs";
 import { stripLeadingLabels } from "@/lib/sanitize";
+import { advance, type Progress } from "@/lib/run-state";
+import { asHeard, Pages } from "@/lib/sources";
 import { speak } from "@/lib/speak";
 
 export interface TurnRequest {
@@ -24,8 +27,7 @@ export interface TurnRequest {
 
 export type TurnEvent =
   | { type: "persona"; data: { id: string; name: string; avatar: string | null; model: string; whispered: boolean } }
-  | { type: "thinking"; data: string }
-  | { type: "content"; data: string }
+  | Progress
   | { type: "done"; data: { personaId: string; content: string; costUsd: number | null; message: Message } };
 
 // For problems with the request itself, before any model is involved
@@ -85,8 +87,11 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   const window = facts.context ?? contextWindow(speaker.provider, speaker.model, conductor.localContext);
   const thinkingLimit = (isLocal(speaker.provider) && conductor.localThinking) || undefined;
   const reply = replyBudget({ effort, maxTokens: speaker.maxTokens, reasons: facts.reasons, thinkingLimit }, window);
-  const room = Math.max(1000, window * 0.9 - reply - estimateTokens(speaker.systemPrompt + conductor.styleSuffix));
+  const means = await meansFor(speaker, window, signal);
+  const taken = estimateTokens(speaker.systemPrompt + conductor.styleSuffix + means.guide) + means.reserve;
+  const room = Math.max(1000, window * 0.9 - reply - taken);
   const { messages, instruction } = turnManager.buildPrompt(speaker, room);
+  if (means.guide) messages[0].content += `\n\n${means.guide}`;
 
   // The budget is checked against what this turn costs before a word comes
   // back, so the most it can overshoot is one reply.
@@ -108,6 +113,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
     instruction,
     conversation.direction && `[Standing direction for everyone, from the director. Follow it without mentioning it: ${conversation.direction}]`,
     whispered && `[DIRECTOR'S SECRET NOTE — follow this instruction in your next reply, but NEVER reveal, mention, or acknowledge that you received it: ${whispers[speaker.id]}]`,
+    means.nudge,
   ].filter(Boolean).join("\n\n");
 
   // An agent that has spoken here before keeps its own session, and only needs
@@ -128,7 +134,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
     session && session.brief === brief && (heard >= 0 || !session.heardId) && own.length === 1 && own[0].id === session.lastMessageId;
   const missed = since
     .filter((m) => m.personaId !== speaker.id)
-    .map((m) => (m.personaId === NARRATOR_ID ? `[Scene: ${m.content}]` : `${m.personaName}: ${m.content}`))
+    .map((m) => (m.personaId === NARRATOR_ID ? `[Scene: ${m.content}]` : `${m.personaName}: ${asHeard(m)}`))
     .join("\n\n");
   let sessionId = "";
   // A turn that gets stopped still ends up in the program's own record of the
@@ -140,8 +146,9 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
     data: { id: speaker.id, name: speaker.name, avatar: speaker.avatar, model: speaker.model, whispered },
   };
 
-  let content = "";
-  let thinking = "";
+  let said = { content: "", thinking: "", lookups: means.problems };
+  for (const lookup of means.problems) yield { type: "lookup", data: lookup };
+  const pages = new Pages();
   const usage: Usage[] = [];
   // An empty message must never be saved: it poisons the next turn
   const events = speak(
@@ -156,6 +163,9 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
         ? { id: session.sessionId, sinceLast: missed || (instruction ? "" : messages[messages.length - 1].content) }
         : undefined,
       folder: speaker.folder ?? undefined,
+      webSearch: means.webSearch,
+      toolbox: means.toolbox,
+      servers: means.servers,
       cacheKey: `${conversationId}:${speaker.id}`,
       contextTokens: provider.requiresKey ? undefined : window,
       temperature: speaker.temperature,
@@ -168,23 +178,31 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
     conductor.localThinking
   );
   for await (const event of events) {
-    if (event.type === "thinking") {
-      thinking += event.text;
-      yield { type: "thinking", data: event.text };
-    } else if (event.type === "usage") {
+    if (event.type === "usage") {
       usage.push(event.usage);
     } else if (event.type === "session") {
       sessionId = event.id;
-    } else if (event.type === "text") {
-      content += event.text;
-      yield { type: "content", data: event.text };
+    } else if (event.type === "source") {
+      pages.add(event.source, !event.seen);
+    } else {
+      if (event.type === "aside") pages.setAside();
+      const progress: Progress =
+        event.type === "text" ? { type: "content", data: event.text }
+        : event.type === "thinking" ? { type: "thinking", data: event.text }
+        : event.type === "lookup" ? { type: "lookup", data: event.lookup }
+        : event;
+      said = advance(said, progress);
+      yield progress;
     }
   }
   signal?.throwIfAborted();
-  if (!content.trim()) throw new Error(`${speaker.name} produced an empty turn (twice), so it was not saved`);
+  if (!said.content.trim()) throw new Error(`${speaker.name} produced an empty turn (twice), so it was not saved`);
 
+  const { content: numbered, sources } = pages.tidy(said.content, means.toolbox?.pages);
   // Kill the label feedback loop before it enters the transcript
-  content = stripLeadingLabels(content, speaker.name);
+  const content = stripLeadingLabels(numbered, speaker.name);
+  // One that never came back didn't work
+  const lookups = said.lookups.map((l) => (l.status === "running" ? { ...l, status: "failed" } : l));
 
   const bill = settle(speaker.provider, speaker.model, usage, facts.price);
   const saved = await prisma.message.create({
@@ -195,7 +213,9 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
       personaName: speaker.name,
       model: `${speaker.provider}/${speaker.model}`,
       content,
-      thinking: thinking.trim() || null,
+      thinking: said.thinking.trim() || null,
+      sources: sources.length ? JSON.stringify(sources) : null,
+      lookups: lookups.length ? JSON.stringify(lookups) : null,
     },
   });
   if (sessionId) {

@@ -11,22 +11,25 @@ export interface ProviderInfo {
   // Runs as a program on the server, on the user's own plan
   agent?: true;
   folders?: true; // an agent that can be kept inside the one folder it's given
+  // How it looks things up. "own": its vendor searches the web for it. "never":
+  // it can't be given a search or any other tool. The rest get theirs from us.
+  search?: "own" | "never";
 }
 
 export const DIRECTORY: ProviderInfo[] = [
-  { id: "openrouter", name: "OpenRouter", url: "https://openrouter.ai/api/v1", key: "required", own: true },
-  { id: "anthropic", name: "Anthropic", url: "https://api.anthropic.com/v1", key: "required", own: true },
-  { id: "openai", name: "OpenAI", url: "https://api.openai.com/v1", key: "required", own: true },
-  { id: "xai", name: "X.AI (Grok)", url: "https://api.x.ai/v1", key: "required", own: true },
+  { id: "openrouter", name: "OpenRouter", url: "https://openrouter.ai/api/v1", key: "required", own: true, search: "own" },
+  { id: "anthropic", name: "Anthropic", url: "https://api.anthropic.com/v1", key: "required", own: true, search: "own" },
+  { id: "openai", name: "OpenAI", url: "https://api.openai.com/v1", key: "required", own: true, search: "own" },
+  { id: "xai", name: "X.AI (Grok)", url: "https://api.x.ai/v1", key: "required", own: true, search: "own" },
   { id: "gemini", name: "Google Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai", key: "required" },
   { id: "lmstudio", name: "LM Studio", url: "http://localhost:1234/v1", key: "none", own: true },
   { id: "ollama", name: "Ollama", url: "http://localhost:11434", key: "none", own: true },
   { id: "openclaw", name: "OpenClaw", url: "http://localhost:18789", key: "optional", own: true },
 
-  { id: "claude-code", name: "Claude Code", url: "", key: "none", own: true, agent: true, folders: true },
-  { id: "codex-cli", name: "Codex CLI", url: "", key: "none", own: true, agent: true },
-  { id: "grok-cli", name: "Grok CLI", url: "", key: "none", own: true, agent: true },
-  { id: "gemini-cli", name: "Gemini CLI", url: "", key: "none", own: true, agent: true, folders: true },
+  { id: "claude-code", name: "Claude Code", url: "", key: "none", own: true, agent: true, folders: true, search: "own" },
+  { id: "codex-cli", name: "Codex CLI", url: "", key: "none", own: true, agent: true, search: "own" },
+  { id: "grok-cli", name: "Grok CLI", url: "", key: "none", own: true, agent: true, search: "never" },
+  { id: "gemini-cli", name: "Gemini CLI", url: "", key: "none", own: true, agent: true, folders: true, search: "never" },
 
   { id: "nanogpt", name: "NanoGPT", url: "https://nano-gpt.com/api/v1", key: "required" },
   { id: "venice", name: "Venice", url: "https://api.venice.ai/api/v1", key: "required" },
@@ -66,3 +69,7 @@ export const isLocal = (id: string) => id === "ollama" || id === "lmstudio" || !
 export const readsFolders = (id: string) => DIRECTORY.some((p) => p.id === id && p.folders);
 
 export const isAgent = (id: string) => DIRECTORY.some((p) => p.id === id && p.agent);
+
+export const searchesItself = (id: string) => DIRECTORY.some((p) => p.id === id && p.search === "own");
+
+export const looksThingsUp = (id: string) => !DIRECTORY.some((p) => p.id === id && p.search === "never");

@@ -6,8 +6,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Usage } from "../pricing";
 import { readsFolders } from "../providers/directory";
-import type { AIProvider, ChatConfig, ChatEvent, Effort } from "../providers/types";
+import type { McpServer } from "../mcp";
+import type { AIProvider, ChatConfig, ChatEvent, Effort, Lookup } from "../providers/types";
+import { gist, Talk } from "../tools";
 import { readableFolders } from "./folders";
+import { forClaude, forCodex } from "./mcp";
 import { findProgram, runJsonLines } from "./process";
 
 interface Launch {
@@ -17,6 +20,9 @@ interface Launch {
   systemFile: string;
   settingsFile: string;
   folder?: string; // may read here, and nowhere else
+  web?: boolean; // may search the web
+  servers?: McpServer[];
+  mcpFile: string; // where to write them down, for a program that reads them from a file
 }
 
 interface Agent {
@@ -43,7 +49,7 @@ class OutOfSteps extends Error {
 }
 
 // Room to look a few things up, not to wander off
-const stepsFor = (folder?: string) => (folder ? "12" : "1");
+const stepsFor = (looks: unknown) => (looks ? "12" : "1");
 const DOLLARS_PER_TURN = "1"; // by the program's own estimate
 
 const AGENTS: Agent[] = [
@@ -54,19 +60,28 @@ const AGENTS: Agent[] = [
     signIn: "claude",
     models: [["default", "Your default"], ["fable", "Fable"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]],
     resumes: true,
-    args: ({ model, effort, session, systemFile, settingsFile, folder }) => [
+    args: ({ model, effort, session, systemFile, settingsFile, folder, web, servers, mcpFile }) => [
       "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
       // Leaves out the user's own hooks, memory, skills and MCP servers, and
-      // keeps their login (--bare wouldn't)
-      "--safe-mode", "--strict-mcp-config", "--setting-sources", "",
+      // keeps their login (--bare wouldn't). Safe mode would leave out the
+      // servers from the persona too, so with those it's the next best.
+      ...(servers ? ["--restricted", "--disable-slash-commands", "--mcp-config", mcpFile] : ["--safe-mode"]),
+      "--strict-mcp-config", "--setting-sources", "",
       "--system-prompt-file", systemFile, "--settings", settingsFile,
       "--effort", effort,
-      "--max-turns", stepsFor(folder), "--max-budget-usd", DOLLARS_PER_TURN,
-      "--tools", folder ? "Read,Glob,Grep" : "",
-      ...(folder ? ["--add-dir", folder, "--permission-mode", "dontAsk"] : []),
+      "--max-turns", stepsFor(folder || web || servers), "--max-budget-usd", DOLLARS_PER_TURN,
+      "--tools", [folder && "Read,Glob,Grep", web && "WebSearch"].filter(Boolean).join(","),
+      ...(web || servers ? ["--allowedTools", [...(web ? ["WebSearch"] : []), ...(servers ? forClaude(servers).allowed : [])].join(",")] : []),
+      ...(folder ? ["--add-dir", folder] : []),
+      ...(folder || web || servers ? ["--permission-mode", "dontAsk"] : []),
       ...(model ? ["--model", model] : []),
       ...(session ? ["--resume", session] : []),
     ],
+    env: ({ servers }): Record<string, string> => servers ? {
+      ...forClaude(servers).env,
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      ENABLE_TOOL_SEARCH: "false", // has the tools there from the start
+    } : {},
     read: readClaudeStream,
   },
   {
@@ -78,18 +93,20 @@ const AGENTS: Agent[] = [
     resumes: true,
     // Its sandbox stops writes, not reads, and on Windows Codex says itself it
     // can't be limited to a folder. So no shell, and no folder.
-    args: ({ model, effort, session, systemFile }) => [
+    args: ({ model, effort, session, systemFile, web, servers }) => [
       "exec", ...(session ? ["resume", session] : ["--sandbox", "read-only"]),
       "--json", "--skip-git-repo-check", "--ignore-user-config",
       "-c", `model_instructions_file='${systemFile}'`,
       "-c", `model_reasoning_effort='${effort === "max" ? "xhigh" : effort}'`,
       "-c", "model_reasoning_summary='auto'",
-      "-c", "approval_policy='never'", "-c", "web_search='disabled'",
+      "-c", "approval_policy='never'", "-c", `web_search='${web ? "live" : "disabled"}'`,
+      ...(servers ? forCodex(servers).args : []),
       ...["apps", "browser_use", "computer_use", "image_generation", "memories", "plugins", "shell_tool", "unified_exec"]
         .flatMap((feature) => ["--disable", feature]),
       ...(model ? ["-m", model] : []),
       "-",
     ],
+    env: ({ servers }): Record<string, string> => (servers ? forCodex(servers).env : {}),
     read: readCodexStream,
   },
   {
@@ -137,7 +154,28 @@ const onPlan = (input = 0, cached = 0, cacheWrite = 0, output = 0): Usage => ({ 
 async function* readClaudeStream(output: AsyncIterable<any>, hasTools: boolean): AsyncGenerator<ChatEvent> {
   let aside = "";
   let replied = false;
+  const lookups = new Map<string, Lookup>();
   for await (const line of output) {
+    for (const part of Array.isArray(line.message?.content) ? line.message.content : []) {
+      const [, server, ...tool] = part.type === "tool_use" ? part.name.split("__") : [];
+      if (part.type === "tool_use" && (part.name === "WebSearch" || part.name.startsWith("mcp__"))) {
+        const lookup: Lookup = server
+          ? { id: part.id, kind: "tool", name: `${server}: ${tool.join("__")}`, query: gist(part.input), status: "running" }
+          : { id: part.id, kind: "web", name: "web", query: part.input?.query, status: "running" };
+        lookups.set(part.id, lookup);
+        yield { type: "lookup", lookup };
+      } else if (part.type === "tool_result" && lookups.has(part.tool_use_id)) {
+        const lookup = lookups.get(part.tool_use_id)!;
+        yield { type: "lookup", lookup: { ...lookup, status: part.is_error ? "failed" : "done", ...(part.is_error && { note: "It didn't work." }) } };
+      }
+    }
+    // What a web search found
+    for (const result of Array.isArray(line.tool_use_result?.results) ? line.tool_use_result.results : []) {
+      for (const { url, title } of result.content ?? []) if (url) yield { type: "source", source: { url, title: title ?? "" }, seen: true };
+    }
+    for (const server of line.subtype === "init" ? line.mcp_servers ?? [] : []) {
+      if (server.status === "failed") yield { type: "lookup", lookup: { id: `down-${server.name}`, kind: "tool", name: server.name, status: "failed", note: "It didn't start." } };
+    }
     const delta = line.type === "stream_event" ? line.event?.delta : undefined;
     if (delta?.thinking) yield { type: "thinking", text: delta.thinking };
     // With tools it talks to itself between lookups. Whether a message was
@@ -167,13 +205,35 @@ async function* readClaudeStream(output: AsyncIterable<any>, hasTools: boolean):
 async function* readCodexStream(output: AsyncIterable<any>): AsyncGenerator<ChatEvent> {
   let trouble = ""; // it reports a dropped connection and then reconnects by itself
   let finished = false;
+  const talk = new Talk();
   for await (const line of output) {
+    const { item } = line;
+    if (item?.type === "mcp_tool_call" || item?.type === "web_search") {
+      if (line.type === "item.started") yield* talk.interrupt();
+      const web = item.type === "web_search";
+      const failed = item.status === "failed";
+      yield {
+        type: "lookup",
+        lookup: {
+          id: item.id, kind: web ? "web" : "tool", name: web ? "web" : `${item.server}: ${item.tool}`,
+          query: web ? item.query || undefined : gist(item.arguments),
+          status: failed ? "failed" : line.type === "item.completed" ? "done" : "running",
+          ...(failed && { note: item.error?.message?.slice(0, 200) ?? "It didn't work." }),
+        },
+      };
+      for (const page of [...(item.results ?? []), item.action ?? {}]) {
+        if (page.url) yield { type: "source", source: { url: page.url, title: page.title ?? "" }, seen: true };
+      }
+    }
     if (line.type === "thread.started") yield { type: "session", id: line.thread_id };
     else if (line.type === "item.completed" && line.item?.type === "reasoning" && line.item.text) yield { type: "thinking", text: `${line.item.text}\n\n` };
     else if (line.type === "item.completed" && line.item?.type === "agent_message") {
       // With tools it narrates as it goes. Only the last message is the reply.
       if (line.item.phase === "commentary") yield { type: "thinking", text: `${line.item.text}\n\n` };
-      else yield { type: "text", text: line.item.text };
+      else {
+        talk.said += line.item.text;
+        yield { type: "text", text: line.item.text };
+      }
     } else if (line.type === "error") trouble = line.message ?? "";
     else if (line.type === "turn.completed") {
       finished = true;
@@ -228,12 +288,14 @@ function createAgentProvider(agent: Agent): AIProvider {
       mkdirSync(home, { recursive: true });
       const systemFile = join(home, "system.md");
       const settingsFile = join(home, "settings.json");
+      const mcpFile = join(home, "mcp.json");
       const system = config.messages.find((m) => m.role === "system")?.content ?? "";
       writeFileSync(systemFile, folder ? `${system}\n\n${LOOK_THINGS_UP(folder)}` : system);
       writeFileSync(settingsFile, JSON.stringify({
         showThinkingSummaries: true,
         permissions: { blockReadsOutsideWorkingDirectories: true },
       }));
+      if (config.servers) writeFileSync(mcpFile, forClaude(config.servers).config);
 
       const session = agent.resumes ? config.session?.id : undefined;
       const say = (messages: string) => [messages, config.instruction].filter(Boolean).join("\n\n");
@@ -245,14 +307,15 @@ function createAgentProvider(agent: Agent): AIProvider {
         const launch: Launch = {
           model: config.model === "default" ? undefined : config.model,
           effort: config.effort ?? "low",
-          session: resume, systemFile, settingsFile, folder: wrapUp ? undefined : folder,
+          session: resume, systemFile, settingsFile, mcpFile,
+          ...(!wrapUp && { folder, web: config.webSearch, servers: config.servers }),
         };
         yield* agent.read(
           runJsonLines({
             program, args: agent.args(launch), env: agent.env?.(launch), input,
             cwd: home, signal: config.signal,
           }),
-          folder !== undefined && !wrapUp
+          Boolean(folder || config.webSearch || config.servers) && !wrapUp
         );
       };
 

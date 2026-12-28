@@ -19,6 +19,8 @@ model Persona {
   provider     String
   model        String
   folder       String?  // for agent personas: name of the ARENA_FOLDERS entry they may read
+  webSearch    Boolean  @default(false) // may search the web
+  mcpServers   String?  // JSON array, names of the MCP servers they may use
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -51,6 +53,8 @@ model Message {
   content        String
   thinking       String?      // what the persona thought before saying it; never shown to the others
   isJudge        Boolean      @default(false) // judge verdict messages
+  sources        String?      // JSON Source[], numbered from 1 as [n] in the content
+  lookups        String?      // JSON Lookup[]
   inputTokens    Int?
   cachedTokens   Int?
   outputTokens   Int?

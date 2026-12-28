@@ -64,6 +64,10 @@ export const openai: AIProvider = {
         prompt_cache_key: config.cacheKey,
       },
       {
+        search: {
+          tool: { type: "web_search", search_context_size: "low" },
+          extra: { include: ["web_search_call.action.sources"], max_tool_calls: 4 },
+        },
         cacheBreakpoints: /^gpt-(5\.[6-9]|[6-9])/.test(config.model),
         fallbacks: [
         // Summaries need a verified organization

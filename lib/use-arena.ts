@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { useToast } from '@/hooks/use-toast'
 import type { ConductorSettings } from '@/lib/conductor'
-import type { LiveTurn, RunCommand, RunEvent, RunState } from '@/lib/run-state'
+import { advance, type LiveTurn, type RunCommand, type RunEvent, type RunState } from '@/lib/run-state'
 import { HUMAN_ID, isOutsider } from '@/lib/outsiders'
+import { asSaid } from '@/lib/sources'
 import { initVoices, speak, stopSpeaking } from '@/lib/voice'
 
 export interface ScoreboardData {
@@ -27,6 +28,8 @@ export interface ArenaMessage {
   cachedTokens: number | null
   outputTokens: number | null
   costUsd: number | null
+  sources: string | null // JSON Source[]
+  lookups: string | null // JSON Lookup[]
 }
 
 export interface CastMember {
@@ -135,7 +138,9 @@ export function useArena(id: string) {
         break
       case 'thinking':
       case 'content':
-        setLive((prev) => prev && { ...prev, [event.type]: prev[event.type] + event.data })
+      case 'aside':
+      case 'lookup':
+        setLive((prev) => prev && advance(prev, event))
         break
       case 'changed':
         load().catch((error) => fail('Could not refresh the conversation', error))
@@ -143,14 +148,14 @@ export function useArena(id: string) {
       case 'spoke': {
         // The saved message takes the live one's place in one go, so the thread
         // never gets shorter in between
-        const { personaId, content } = event.data
+        const { personaId } = event.data
         const message = event.data.message as unknown as ArenaMessage // its date is a string by now
         loads.current.oldest = loads.current.asked + 1
         setConversation((prev) =>
           prev && !prev.messages.some((m) => m.id === message.id) ? { ...prev, messages: [...prev.messages, message] } : prev
         )
         setLive(null)
-        if (voiceOn) speak(personaId, content)
+        if (voiceOn) speak(personaId, asSaid(message)) // nobody wants the numbers read out
         break
       }
       case 'error':

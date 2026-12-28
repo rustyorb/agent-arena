@@ -6,6 +6,7 @@ export interface Usage {
   cached: number; // of that, read from a prompt cache
   cacheWrite: number; // of that, written to one
   output: number; // includes thinking
+  searches?: number; // web searches the vendor ran and charges for
   cost?: number; // when the provider says so itself
 }
 
@@ -85,6 +86,11 @@ export function priceOf(provider: string, model: string): Price | null {
   return PRICES[provider]?.find(([name]) => name.test(model))?.[1] ?? null;
 }
 
+// Dollars per web search, on top of the tokens. OpenAI's small older models pay
+// for a fixed 8,000 tokens of results with each.
+const searchFee = (provider: string, model: string, input: number) =>
+  provider === "anthropic" || provider === "openai" ? 0.01 + (/^gpt-4(o|\.1)-mini/.test(model) ? (8000 * input) / 1e6 : 0) : 0;
+
 // `published` is the vendor's own live price, when their model list has one
 export function costOf(provider: string, model: string, usage: Usage, published?: Price): number | null {
   if (usage.cost !== undefined) return usage.cost;
@@ -92,7 +98,8 @@ export function costOf(provider: string, model: string, usage: Usage, published?
   if (!price) return null;
   const r = price.long && usage.input > price.long.over ? price.long : price;
   const fresh = Math.max(0, usage.input - usage.cached - usage.cacheWrite);
-  return (fresh * r.input + usage.cached * r.cached + usage.cacheWrite * r.write + usage.output * r.output) / 1e6;
+  const tokens = (fresh * r.input + usage.cached * r.cached + usage.cacheWrite * r.write + usage.output * r.output) / 1e6;
+  return tokens + (usage.searches ?? 0) * searchFee(provider, model, r.input);
 }
 
 // How long a cached prompt stays around, in minutes. Five where the vendor

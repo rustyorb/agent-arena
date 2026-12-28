@@ -1,4 +1,5 @@
-import { postJson, readJsonStream, replyBudget, withInstruction } from "./http";
+import { NO_TOOLS } from "./completions";
+import { noTools, postJson, readJsonStream, replyBudget, withInstruction } from "./http";
 import { AIProvider, Model, ChatConfig, ChatEvent } from "./types";
 
 export const ollama: AIProvider = {
@@ -37,40 +38,63 @@ export const ollama: AIProvider = {
     const think =
       effort === "low" ? false : /gpt-oss/i.test(config.model) ? (effort === "max" ? "high" : effort) : true;
 
-    const res = await postJson(
-      this.name,
-      `${this.baseUrl}/api/chat`,
-      {},
-      {
-        model: config.model,
-        // The persona prompt stays in here as the `system` message: /api/chat
-        // has no top-level `system` field and silently drops one.
-        messages: withInstruction(config),
-        think,
-        options: {
-          temperature: config.temperature ?? 0.7,
-          ...(config.contextTokens ? { num_ctx: config.contextTokens } : {}),
-          num_predict: replyBudget(config, config.contextTokens),
-          ...(config.frequencyPenalty ? { frequency_penalty: config.frequencyPenalty, repeat_penalty: 1.15 } : {}),
-          ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
-        },
-        stream: true,
+    const { toolbox } = config;
+    const body: Record<string, any> = {
+      model: config.model,
+      // The persona prompt stays in here as the `system` message: /api/chat
+      // has no top-level `system` field and silently drops one.
+      messages: withInstruction(config),
+      think,
+      options: {
+        temperature: config.temperature ?? 0.7,
+        ...(config.contextTokens ? { num_ctx: config.contextTokens } : {}),
+        num_predict: replyBudget(config, config.contextTokens),
+        ...(config.frequencyPenalty ? { frequency_penalty: config.frequencyPenalty, repeat_penalty: 1.15 } : {}),
+        ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
       },
-      // "model does not support thinking"
-      { signal: config.signal, fallbacks: [{ match: /think/i, apply: (body) => delete body.think }] }
-    );
+      ...(toolbox && { tools: toolbox.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.schema } })) }),
+      stream: true,
+    };
 
-    for await (const json of readJsonStream(res, "lines")) {
-      if (json.error) throw new Error(`Ollama error: ${json.error}`);
-      if (json.message?.thinking) yield { type: "thinking", text: json.message.thinking };
-      if (json.message?.content) yield { type: "text", text: json.message.content };
-      if (json.done) {
-        yield {
-          type: "usage",
-          usage: { input: json.prompt_eval_count ?? 0, output: json.eval_count ?? 0, cached: 0, cacheWrite: 0 },
-        };
-        return;
+    for (let step = 1; ; step++) {
+      const res = await postJson(this.name, `${this.baseUrl}/api/chat`, {}, body, {
+        signal: config.signal,
+        fallbacks: step > 1 ? [] : [
+          { match: NO_TOOLS, apply: (b) => { delete b.tools; } },
+          // "model does not support thinking"
+          { match: /think/i, apply: (b) => { delete b.think; } },
+        ],
+      });
+      if (step === 1 && toolbox && !body.tools) yield noTools;
+
+      const message = { role: "assistant", content: "", thinking: "", tool_calls: [] as any[] };
+      for await (const json of readJsonStream(res, "lines")) {
+        if (json.error) throw new Error(`Ollama error: ${json.error}`);
+        if (json.message?.thinking) {
+          message.thinking += json.message.thinking;
+          yield { type: "thinking", text: json.message.thinking };
+        }
+        if (json.message?.content) {
+          message.content += json.message.content;
+          yield { type: "text", text: json.message.content };
+        }
+        message.tool_calls.push(...(json.message?.tool_calls ?? []));
+        if (json.done) {
+          yield {
+            type: "usage",
+            usage: { input: json.prompt_eval_count ?? 0, output: json.eval_count ?? 0, cached: 0, cacheWrite: 0 },
+          };
+          break;
+        }
       }
+      const calls = message.tool_calls;
+      if (!calls.length || !toolbox) return;
+      if (message.content.trim()) yield { type: "aside" };
+
+      const { results, last } = yield* toolbox.run(calls.map((c) => ({ name: c.function.name, args: c.function.arguments })), step, config.signal);
+      body.messages = [...body.messages, message, ...calls.map((c, i) => ({ role: "tool", tool_name: c.function.name, content: results[i].text }))];
+      // It has no way to forbid tools, other than not having any
+      if (last) delete body.tools;
     }
   },
 };

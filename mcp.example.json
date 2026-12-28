@@ -1,0 +1,19 @@
+{
+  "mcpServers": {
+    "notes": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "--read-only", "D:\\Notes"]
+    },
+    "obsidian": {
+      "type": "http",
+      "url": "http://127.0.0.1:27123/mcp/",
+      "headers": { "Authorization": "Bearer ${ARENA_OBSIDIAN_KEY}" },
+      "allow": ["vault_list", "vault_read", "vault_get_document_map", "search_simple", "search_query", "tag_list"]
+    },
+    "openclaw": {
+      "command": "openclaw",
+      "args": ["mcp", "serve"],
+      "allow": ["conversations_list", "conversation_get", "messages_read"]
+    }
+  }
+}

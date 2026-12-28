@@ -1,4 +1,6 @@
 import type { Usage } from "../pricing";
+import type { McpServer } from "../mcp";
+import type { Toolbox } from "../tools";
 import type { ModelFacts } from "./listing";
 
 export interface Model {
@@ -42,14 +44,37 @@ export interface ChatConfig {
   // OpenClaw).
   frequencyPenalty?: number;
   presencePenalty?: number;
+  webSearch?: boolean; // may use the vendor's own web search before answering
+  toolbox?: Toolbox; // tools our server runs for it
+  servers?: McpServer[]; // MCP servers for agent personas, which connect to them by themselves
   signal?: AbortSignal;
+}
+
+// A page a reply leans on. `quote` is the passage, where the vendor gives one.
+export interface Source {
+  url: string;
+  title: string;
+  quote?: string;
+}
+
+// Something looked up on the way to a reply: a web search, or an MCP tool call
+export interface Lookup {
+  id: string;
+  kind: "web" | "tool";
+  name: string; // "web", or the server and tool
+  query?: string;
+  status: "running" | "done" | "failed";
+  note?: string; // why it failed
 }
 
 export type ChatEvent =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
   | { type: "usage"; usage: Usage }
-  | { type: "session"; id: string };
+  | { type: "session"; id: string }
+  | { type: "source"; source: Source; seen?: boolean } // seen: looked at, and only a source if the reply links to it
+  | { type: "lookup"; lookup: Lookup } // sent again, with the same id, when its status changes
+  | { type: "aside" }; // the text so far was said on the way to a lookup, and isn't the reply
 
 export interface AIProvider {
   name: string;

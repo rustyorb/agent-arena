@@ -5,6 +5,7 @@ import { isOutsider } from "@/lib/outsiders";
 import { settle, TurnRefused } from "@/lib/turn";
 import { speak } from "@/lib/speak";
 import { extractJson } from "@/lib/extract-json";
+import { asHeard } from "@/lib/sources";
 
 export interface PersonaTotals {
   name: string;
@@ -66,9 +67,9 @@ export async function runJudge({ conversationId, apiKeys = {}, apiUrls = {}, fin
   // Recent context + everything unjudged
   const contextBefore = debateMessages
     .slice(Math.max(0, scoreboard.lastJudgedCount - 4), scoreboard.lastJudgedCount)
-    .map((m) => `${m.personaName}: ${m.content}`)
+    .map((m) => `${m.personaName}: ${asHeard(m, true)}`)
     .join("\n\n");
-  const transcript = newMessages.map((m) => `${m.personaName}: ${m.content}`).join("\n\n");
+  const transcript = newMessages.map((m) => `${m.personaName}: ${asHeard(m, true)}`).join("\n\n");
 
   const combatantList = combatants
     .map((c) => `- ${c.name} (personaId: "${c.id}")`)

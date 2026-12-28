@@ -1,5 +1,6 @@
 // What the server tells a page about a chat it's driving. Shared by both sides.
 import type { Message } from "@/lib/generated/prisma/client";
+import type { Lookup } from "@/lib/providers/types";
 
 export type RunStatus = "idle" | "scheduled" | "running" | "pausing" | "paused" | "waiting";
 
@@ -7,6 +8,7 @@ export interface LiveTurn {
   personaId: string;
   content: string;
   thinking: string;
+  lookups: Lookup[];
   startedAt: string;
 }
 
@@ -23,9 +25,15 @@ export interface RunState {
   judging: boolean;
 }
 
+// More of the live turn
+export type Progress =
+  | { type: "thinking" | "content"; data: string }
+  | { type: "aside" } // what they said so far was only on the way to a lookup
+  | { type: "lookup"; data: Lookup };
+
 export type RunEvent =
   | { type: "state"; data: RunState }
-  | { type: "thinking" | "content"; data: string } // more of the live turn
+  | Progress
   | { type: "changed" } // messages or the chat itself: load it again
   | { type: "spoke"; data: { personaId: string; content: string; message: Message } }
   | { type: "error"; data: string };
@@ -36,3 +44,17 @@ export type RunCommand =
   | { action: "turn" | "pause" | "stop" | "verdict" }
   | { action: "redo"; messageId: string } // take it back from here and have them say it again
   | { action: "set"; delay?: number; whispers?: Record<string, string>; nextSpeakerId?: string | null };
+
+// Both the server and the page keep the live turn this way
+export function advance<T extends Pick<LiveTurn, "content" | "thinking" | "lookups">>(turn: T, event: Progress): T {
+  switch (event.type) {
+    case "aside":
+      return { ...turn, content: "", thinking: [turn.thinking.trim(), turn.content.trim()].filter(Boolean).join("\n\n") + "\n\n" };
+    case "lookup": {
+      const known = turn.lookups.some((l) => l.id === event.data.id);
+      return { ...turn, lookups: known ? turn.lookups.map((l) => (l.id === event.data.id ? event.data : l)) : [...turn.lookups, event.data] };
+    }
+    default:
+      return { ...turn, [event.type]: turn[event.type] + event.data };
+  }
+}

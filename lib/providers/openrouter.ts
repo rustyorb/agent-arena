@@ -43,9 +43,14 @@ export const openrouter: AIProvider = {
 
   async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<ChatEvent> {
     if (!apiKey) throw new Error("API key required");
+    const facts = await this.facts!(config.model, apiKey);
     const effort = config.effort === "max" ? "xhigh" : config.effort ?? "low";
     yield* streamCompletions(this.name, this.baseUrl, { Authorization: `Bearer ${apiKey}` }, config, {
       reasoning: { effort },
-    }, { facts: await this.facts!(config.model, apiKey) });
+      ...(config.webSearch && facts.tools !== false && { stop_server_tools_when: [{ type: "step_count_is", step_count: 4 }] }),
+    }, {
+      facts,
+      serverTools: [{ type: "openrouter:web_search", parameters: { max_results: 5, max_uses: 3, max_total_results: 15 } }],
+    });
   },
 };

@@ -50,8 +50,13 @@ export const xai: AIProvider = {
         reasoning: { effort: config.effort === "max" ? "xhigh" : config.effort ?? "low", summary: "auto" },
         store: false,
         prompt_cache_key: config.cacheKey,
+        // Its thinking has to go back with what its tools found
+        ...((config.toolbox || config.webSearch) && { include: ["reasoning.encrypted_content"] }),
       },
-      { fallbacks: dropping("reasoning", "temperature") }
+      {
+        search: { tool: { type: "web_search" }, extra: { max_turns: 3 } },
+        fallbacks: dropping("reasoning", "temperature"),
+      }
     );
   },
 };

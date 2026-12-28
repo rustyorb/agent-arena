@@ -113,6 +113,17 @@ Become the puppet-master. Arm a **director's secret note** for one persona — i
 
 The whisper badge disarms automatically the moment it's consumed. ~~No one will ever know.~~ The `whispered: true` flag in the SSE stream knows. But it's cool. It's very quiet.
 
+### 🔎 Grounded Debates
+
+Flip **Can search the web** on a persona and it checks before it claims: numbered citations in the text, the pages in a row underneath, and any link it made up marked *unverified*. The others and the judge see who brought sources.
+
+Claude, GPT, Grok and OpenRouter models use their vendor's own search, and Claude Code and Codex search on your plan. Everyone else, local models included, searches through a [SearXNG](https://docs.searxng.org/) you point to with `SEARXNG_URL`.
+
+**Can use** hands a persona your MCP servers: an Obsidian vault, a folder of notes, the OpenClaw gateway. List them in `mcp.json` (copy [`mcp.example.json`](mcp.example.json)). They get read-only tools unless you allow more.
+
+> [!WARNING]
+> A web page can carry hidden instructions. A persona with both web search *and* your private notes could be talked into leaking them, so give those to two different personas. And anyone who can open the app can pick these servers.
+
 ### 🗣️ Voice Mode
 
 Toggle the speaker icon and personas **speak their lines aloud** via the Web Speech API — zero dependencies, zero API cost. Each persona's voice is deterministic, derived from a hash $h$ of their ID:
@@ -530,6 +541,12 @@ DATABASE_URL="file:./prisma/dev.db"
 
 # Optional — folders Claude Code and Gemini CLI personas may read (never write)
 # ARENA_FOLDERS="Vault=D:\Notes;Papers=C:\Users\me\papers"
+
+# Optional — a SearXNG that models without their own web search use
+# SEARXNG_URL="http://localhost:8888"
+
+# Optional — where the list of MCP servers is, if not mcp.json in this folder
+# ARENA_MCP="C:\Users\me\mcp.json"
 ```
 
 > [!WARNING]
