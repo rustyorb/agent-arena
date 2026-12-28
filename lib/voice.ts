@@ -1,51 +1,58 @@
-// Voice Mode: per-persona text-to-speech via the Web Speech API. Zero dependencies.
-// Each persona gets a deterministic voice + pitch/rate so combatants sound distinct.
+// The voices that come with the browser. Free, and always there for when no
+// speech service is set up or it fails.
+import { hash } from "@/lib/speech/casting";
+import { splitForSpeech } from "@/lib/speech/text";
 
-function hashString(str: string): number {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = (hash << 5) - hash + str.charCodeAt(i);
-    hash |= 0;
-  }
-  return Math.abs(hash);
-}
+const available = () => typeof window !== "undefined" && "speechSynthesis" in window;
 
-function getVoices(): SpeechSynthesisVoice[] {
-  if (typeof window === "undefined" || !window.speechSynthesis) return [];
+function voices(): SpeechSynthesisVoice[] {
   const all = window.speechSynthesis.getVoices();
   const english = all.filter((v) => v.lang.startsWith("en"));
   return english.length > 0 ? english : all;
 }
 
-// Some browsers load voices asynchronously — warm the cache early
+// Some browsers only start looking for their voices when asked
 export function initVoices() {
-  if (typeof window === "undefined" || !window.speechSynthesis) return;
-  window.speechSynthesis.getVoices();
-  window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
+  if (available()) window.speechSynthesis.getVoices();
 }
 
-export function speak(personaId: string, text: string) {
-  if (typeof window === "undefined" || !window.speechSynthesis || !text.trim()) return;
+const loaded = () =>
+  new Promise<void>((resolve) => {
+    if (voices().length) return resolve();
+    window.speechSynthesis.addEventListener("voiceschanged", () => resolve(), { once: true });
+    setTimeout(resolve, 1500);
+  });
 
-  const voices = getVoices();
-  const hash = hashString(personaId);
+export class NotAllowed extends Error {}
 
-  const utterance = new SpeechSynthesisUtterance(text);
-  if (voices.length > 0) {
-    utterance.voice = voices[hash % voices.length];
-  }
-  // Deterministic variation so the same persona always sounds the same
-  utterance.pitch = 0.75 + (hash % 7) * 0.1; // 0.75 – 1.35
-  utterance.rate = 0.9 + ((hash >> 3) % 5) * 0.075; // 0.9 – 1.2
+// Reads `text` to the end, or until it's aborted. `seat` is the speaker's place
+// in the chat, so neighbours get different voices. The pitch and pace come from
+// the id: they still tell people apart where there are few voices.
+export async function speak(personaId: string, seat: number, text: string, rate: number, signal: AbortSignal): Promise<void> {
+  if (!available()) throw new Error("This browser can’t read aloud");
+  await loaded();
+  const all = voices();
+  if (all.length === 0) throw new Error("This browser has no voices");
+  if (signal.aborted) return;
 
-  window.speechSynthesis.speak(utterance);
-}
-
-export function stopSpeaking() {
-  if (typeof window === "undefined" || !window.speechSynthesis) return;
-  window.speechSynthesis.cancel();
-}
-
-export function isSpeechSupported(): boolean {
-  return typeof window !== "undefined" && "speechSynthesis" in window;
+  const h = hash(personaId);
+  await new Promise<void>((resolve, reject) => {
+    // Chrome goes quiet in the middle of anything long, and never says so
+    const pieces = splitForSpeech(text, 200).map((piece) => {
+      const utterance = new SpeechSynthesisUtterance(piece);
+      utterance.voice = all[seat % all.length];
+      utterance.pitch = 0.75 + (h % 7) * 0.1;
+      utterance.rate = Math.min(10, (0.9 + ((h >> 3) % 5) * 0.075) * rate);
+      utterance.onerror = (e) => (e.error === "not-allowed" ? reject(new NotAllowed()) : resolve());
+      return utterance;
+    });
+    let started = false;
+    pieces[0].onstart = () => { started = true; };
+    // Now and then a browser never starts, and the next one would wait forever
+    setTimeout(() => { if (!started && !window.speechSynthesis.paused) resolve(); }, 10_000);
+    pieces.at(-1)!.onend = () => resolve();
+    signal.addEventListener("abort", () => { window.speechSynthesis.cancel(); resolve(); }, { once: true });
+    // Held on to by the listener above: Chrome drops an utterance nobody refers to
+    pieces.forEach((piece) => window.speechSynthesis.speak(piece));
+  });
 }

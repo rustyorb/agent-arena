@@ -13,7 +13,8 @@ import { resolveProvider } from "@/lib/providers";
 import { isLocal, providerName } from "@/lib/providers/directory";
 import { contextWindow } from "@/lib/providers/knobs";
 import { countWords, splitSentences } from "@/lib/sentences";
-import { settle, spentOn } from "@/lib/turn";
+import { spentOn } from "@/lib/spending";
+import { settle } from "@/lib/turn";
 
 export interface Access {
   apiKeys: Record<string, string>;
@@ -140,9 +141,10 @@ async function labelSome(id: string, { apiKeys, apiUrls, conductor }: Access, r:
     r.trouble.labels = (error as Error).message.slice(0, 300);
     if (error instanceof NoAnswer) await pay(error.usage);
   };
+  const spent = await spentOn(id);
   const overBudget = (prompt: string) => {
     const ahead = promptCost(providerId, model, estimateTokens(prompt), price) ?? 0;
-    return chat.budgetUsd > 0 && spentOn(chat) + ahead > chat.budgetUsd;
+    return chat.budgetUsd > 0 && spent + ahead > chat.budgetUsd;
   };
   const broke = () => refuse(`This chat has used up its ${dollars(chat.budgetUsd)} budget.`);
 

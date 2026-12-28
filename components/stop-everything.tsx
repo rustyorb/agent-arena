@@ -7,13 +7,14 @@ import { startTime } from '@/components/chat/thread'
 import { useToast } from '@/hooks/use-toast'
 import type { Going } from '@/lib/run-state'
 import { CHANGED_EVENT } from '@/lib/use-arena'
-import { stopSpeaking } from '@/lib/voice'
+import { SILENCE_EVENT } from '@/lib/speech/use-reader'
 
 const doing = ({ what, startAt }: Going) => ({
   talking: 'Talking',
   retrying: 'Trying again',
   judging: 'Judging',
   waiting: 'Waiting for a key',
+  recording: 'Making a podcast',
   scheduled: startAt ? `Starts ${startTime(startAt, 'short')}` : 'Due to start',
 })[what]
 
@@ -22,6 +23,7 @@ const was = ({ what, startAt }: Going) => ({
   retrying: 'was trying again',
   judging: 'was being judged',
   waiting: 'was waiting for a key',
+  recording: 'was being made into a podcast',
   scheduled: startAt ? `was to start ${startTime(startAt, 'long')}` : 'was due to start',
 })[what]
 
@@ -75,7 +77,7 @@ export function StopEverything() {
   const stop = async () => {
     if (!armed || stopping) return
     setStopping(true)
-    stopSpeaking()
+    window.dispatchEvent(new Event(SILENCE_EVENT))
     try {
       const res = await fetch('/api/runs/stop', { method: 'POST' })
       if (!res.ok) throw new Error()

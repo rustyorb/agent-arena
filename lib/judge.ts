@@ -11,7 +11,8 @@ import { isLocal } from "@/lib/providers/directory";
 import { replyBudget } from "@/lib/providers/http";
 import { contextWindow } from "@/lib/providers/knobs";
 import { siteOf } from "@/lib/sources";
-import { settle, spentOn, TurnRefused } from "@/lib/turn";
+import { spentOn } from "@/lib/spending";
+import { settle, TurnRefused } from "@/lib/turn";
 import { addUp, CheckedClaim, MARKS, marks, readScoreboard, RESULTS, Verdict, verdictText } from "@/lib/verdict";
 
 const RUBRIC = 1000; // tokens, at most
@@ -80,7 +81,7 @@ export async function runJudge({ conversationId, apiKeys = {}, apiUrls = {}, fin
   if (conversation.budgetUsd > 0) {
     const prompt = estimateTokens(judge.systemPrompt + join(shown)) + RUBRIC;
     const ahead = promptCost(judge.provider, judge.model, prompt, facts.price) ?? 0;
-    if (spentOn(conversation) + ahead > conversation.budgetUsd) {
+    if ((await spentOn(conversationId)) + ahead > conversation.budgetUsd) {
       throw new TurnRefused(`A verdict would take this chat past its ${dollars(conversation.budgetUsd)} budget. Raise it in the members panel to get one.`, 402);
     }
   }

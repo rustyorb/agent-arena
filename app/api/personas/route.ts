@@ -3,6 +3,7 @@ import { readsFolders } from '@/lib/providers/directory'
 import { prisma } from '@/lib/db'
 import { lookupFields } from '@/lib/lookups'
 import { toEffort } from '@/lib/providers/types'
+import { voiceColumn } from '@/lib/speech/engines'
 
 // GET /api/personas - List all personas
 export async function GET() {
@@ -37,6 +38,7 @@ export async function POST(request: Request) {
         model: body.model,
         folder: readsFolders(body.provider) ? body.folder || null : null,
         ...lookupFields(body),
+        voice: voiceColumn(body.voice),
       },
     })
 

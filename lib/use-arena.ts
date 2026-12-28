@@ -5,9 +5,9 @@ import { useToast } from '@/hooks/use-toast'
 import type { ConductorSettings } from '@/lib/conductor'
 import { advance, type LiveTurn, type RunCommand, type RunEvent, type RunState } from '@/lib/run-state'
 import { HUMAN_ID, isOutsider } from '@/lib/outsiders'
-import { asSaid } from '@/lib/sources'
 import { readScoreboard } from '@/lib/verdict'
-import { initVoices, speak, stopSpeaking } from '@/lib/voice'
+import { useReader } from '@/lib/speech/use-reader'
+import { initVoices } from '@/lib/voice'
 
 export interface ArenaMessage {
   id: string
@@ -40,6 +40,7 @@ export interface CastMember {
   temperature: number
   maxTokens: number
   folder: string | null
+  voice: string | null // JSON VoiceRef
 }
 
 export interface Conversation {
@@ -54,6 +55,7 @@ export interface Conversation {
   sideCostUsd: number
   direction: string | null
   messages: ArenaMessage[]
+  speech: { total: number; unpriced: number } // what reading aloud has cost
 }
 
 // Fired whenever a conversation changes, so the sidebar can catch up
@@ -96,7 +98,8 @@ export const postJson = async (url: string, body: unknown, method = 'POST') => {
 
 // Everything a conversation screen can do, with no opinion on how it looks.
 // The server drives the chat; this watches, and passes on what the user wants.
-export function useArena(id: string) {
+// A replay reads aloud what it shows, not what's being said meanwhile.
+export function useArena(id: string, { replay = false } = {}) {
   const { toast } = useToast()
   const [conversation, setConversation] = useState<Conversation | null>(null)
   const [people, setPeople] = useState<CastMember[]>([])
@@ -106,6 +109,8 @@ export function useArena(id: string) {
   const [gone, setGone] = useState(false)
   const [voiceOn, setVoiceOn] = useState(false)
   const [measured, setMeasured] = useState(0) // goes up when the Dynamics page has more to show
+
+  const { reader, reading } = useReader({ chat: conversation, people, onTaken: () => setVoiceOn(false) })
 
   const fail = useCallback(
     (title: string, error: unknown) =>
@@ -134,6 +139,7 @@ export function useArena(id: string) {
       case 'state':
         setRun(event.data)
         setLive(event.data.live)
+        if (event.data.status === 'pausing' && !replay) reader.stop()
         break
       case 'thinking':
       case 'content':
@@ -150,14 +156,14 @@ export function useArena(id: string) {
       case 'spoke': {
         // The saved message takes the live one's place in one go, so the thread
         // never gets shorter in between
-        const { personaId } = event.data
         const message = event.data.message as unknown as ArenaMessage // its date is a string by now
         loads.current.oldest = loads.current.asked + 1
         setConversation((prev) =>
           prev && !prev.messages.some((m) => m.id === message.id) ? { ...prev, messages: [...prev.messages, message] } : prev
         )
         setLive(null)
-        if (voiceOn) speak(personaId, asSaid(message)) // nobody wants the numbers read out
+        // After Pause the speaker still finishes, but nobody wants to hear it
+        if (voiceOn && !replay && run?.status !== 'pausing') reader.add(message)
         break
       }
       case 'error':
@@ -219,12 +225,11 @@ export function useArena(id: string) {
 
   const onMount = useEffectEvent(() => {
     initVoices()
-    setVoiceOn(localStorage.getItem('agent-arena-voice') === 'on')
+    const on = localStorage.getItem('agent-arena-voice') === 'on'
+    setVoiceOn(on)
+    if (on) reader.claim()
   })
-  useEffect(() => {
-    onMount()
-    return () => stopSpeaking()
-  }, [])
+  useEffect(() => { onMount() }, [])
 
   const castIds = useMemo<string[]>(
     () => (conversation ? JSON.parse(conversation.personas) : []),
@@ -252,7 +257,7 @@ export function useArena(id: string) {
   // the time it gets here, so it isn't used.
   const send = (command: RunCommand) => {
     const talks = command.action === 'start' || command.action === 'turn' || command.action === 'verdict' || command.action === 'redo' || command.action === 'measure'
-    if (command.action === 'pause' || command.action === 'stop') stopSpeaking()
+    if (command.action === 'pause' || command.action === 'stop') reader.stop()
     return attempt('That did not work', async () => {
       await postJson(`/api/conversations/${id}/run`, { ...command, ...(talks && requestSettings()) })
       window.dispatchEvent(new Event(CHANGED_EVENT))
@@ -289,11 +294,13 @@ export function useArena(id: string) {
     const next = !voiceOn
     setVoiceOn(next)
     localStorage.setItem('agent-arena-voice', next ? 'on' : 'off')
-    if (!next) stopSpeaking()
+    if (next) reader.claim()
+    else reader.stop()
   }
 
+  const talk = spendOf(messages)
+  const speech = conversation?.speech ?? { total: 0, unpriced: 0 }
   const status = run?.status ?? 'idle'
-  const spend = spendOf(messages)
   return {
     conversation,
     messages,
@@ -324,9 +331,11 @@ export function useArena(id: string) {
     },
     broadcast: run?.broadcast ?? null,
     tellEveryone: (note: string | null) => send({ action: 'set', broadcast: note }),
-    spend: { ...spend, total: spend.total + (conversation?.sideCostUsd ?? 0) },
+    spend: { ...talk, total: talk.total + speech.total + (conversation?.sideCostUsd ?? 0), speech },
     measured,
     voiceOn,
+    reader,
+    reading, // the message being read aloud
     toggleVoice,
   }
 }

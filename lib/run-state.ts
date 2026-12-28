@@ -42,7 +42,7 @@ export type Progress =
 export interface Going {
   id: string;
   title: string;
-  what: "talking" | "retrying" | "judging" | "waiting" | "scheduled";
+  what: "talking" | "retrying" | "judging" | "waiting" | "scheduled" | "recording";
   startAt: string | null;
 }
 

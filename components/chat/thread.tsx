@@ -1,7 +1,7 @@
 'use client'
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, MoreHorizontal } from 'lucide-react'
+import { ArrowDown, MoreHorizontal, Volume2 } from 'lucide-react'
 import { Face, seatClass } from '@/components/chat/face'
 import { Lookups, SourceRow, withLinks } from '@/components/chat/sources'
 import { VerdictCard } from '@/components/chat/verdict'
@@ -154,7 +154,7 @@ function Editor({ item, tools, onDone }: { item: ThreadItem; tools: MessageTools
   )
 }
 
-export function Thread({ items, cast, avatars, thoughts, tools, notes, fromTop, children }: {
+export function Thread({ items, cast, avatars, thoughts, tools, notes, reading, fromTop, children }: {
   items: ThreadItem[]
   cast: CastMember[]
   avatars: Record<string, string | null>
@@ -162,6 +162,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, notes, fromTop, 
   tools?: MessageTools
   notes?: Record<string, ReactNode> // shown right after the message with that id
   fromTop?: boolean // start at the first message instead of the latest
+  reading?: string | null // the message being read aloud
   children?: ReactNode // shown after the last message
 }) {
   const scroller = useRef<HTMLDivElement>(null)
@@ -204,6 +205,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, notes, fromTop, 
             const newDay = !prev || new Date(prev.createdAt).toDateString() !== new Date(item.createdAt).toDateString()
             const starts = newDay || prev.personaId !== item.personaId || prev.isJudge !== item.isJudge
             const ends = !next || next.personaId !== item.personaId || next.isJudge !== item.isJudge
+            const heard = item.id === reading && 'heard'
             const day = <>{prev && notes?.[prev.id]}{newDay && <Marker>{dayName(item.createdAt)}</Marker>}</>
 
             if (item.isJudge) {
@@ -211,7 +213,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, notes, fromTop, 
               return (
                 <Fragment key={item.id}>
                   {day}
-                  <section className="group/message mx-auto my-4 w-full max-w-xl rounded-2xl border bg-card px-5 py-4 text-sm leading-relaxed">
+                  <section className={cn('group/message mx-auto my-4 w-full max-w-xl rounded-2xl border bg-card px-5 py-4 text-sm leading-relaxed', heard)}>
                     <h3 className="mb-1 flex items-center gap-2 font-semibold">
                       <span aria-hidden>{avatars[item.personaId] || '⚖️'}</span> {item.personaName}
                       {verdict && <span className="ml-auto font-normal text-muted-foreground">{verdict.final ? 'Final verdict' : `Round ${verdict.round}`}</span>}
@@ -233,7 +235,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, notes, fromTop, 
                 <Fragment key={item.id}>
                   {day}
                   <div className="group/message mx-auto my-3 flex max-w-xl justify-center gap-1 text-center text-sm text-muted-foreground">
-                    {editor || <p className="whitespace-pre-wrap">{withNames(item.content, cast, NARRATOR_ID)}</p>}
+                    {editor || <p className={cn('whitespace-pre-wrap rounded-2xl px-3 py-1', heard)}>{withNames(item.content, cast, NARRATOR_ID)}</p>}
                     {menu}
                   </div>
                 </Fragment>
@@ -246,7 +248,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, notes, fromTop, 
                   {day}
                   <div className={cn('group/message flex justify-end gap-1', starts ? 'mt-3' : 'mt-1')}>
                     {menu}
-                    <div className={cn('max-w-[82%] rounded-2xl bg-primary px-3.5 py-2 text-[15px] leading-relaxed text-primary-foreground md:max-w-[70%]', ends && 'rounded-br-md')}>
+                    <div className={cn('max-w-[82%] rounded-2xl bg-primary px-3.5 py-2 text-[15px] leading-relaxed text-primary-foreground md:max-w-[70%]', ends && 'rounded-br-md', heard)}>
                       {editor || <Body item={item}>{withNames(item.content, [], HUMAN_ID)}</Body>}
                       <time className="mt-0.5 block text-right text-[11px] opacity-80">{time(item.createdAt)}</time>
                     </div>
@@ -265,7 +267,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, notes, fromTop, 
                 <div className={cn(seatClass(seat), 'group/message flex items-end gap-2', starts ? 'mt-3' : 'mt-1')}>
                   {ends ? <Face avatar={avatars[item.personaId]} seat={seat} /> : <span className="w-9 shrink-0" />}
                   <div className={cn('turn min-w-0 max-w-[82%] md:max-w-[74%]', lane && 'has-lane')}>
-                  <div className={cn('bubble min-w-0 max-w-full rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed', ends && 'rounded-bl-md')}>
+                  <div className={cn('bubble min-w-0 max-w-full rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed', ends && 'rounded-bl-md', heard)}>
                     {starts && (
                       <div className="flex items-baseline gap-2">
                         <span className="who font-semibold">{item.personaName}</span>
@@ -288,6 +290,7 @@ export function Thread({ items, cast, avatars, thoughts, tools, notes, fromTop, 
                         ) : <span />}
                         {!item.typing && (
                           <time title={receipt(item)}>
+                            {heard && <Volume2 role="img" aria-label="Being read aloud" className="mr-1.5 inline h-3 w-3" />}
                             {item.costUsd ? `${dollars(item.costUsd)}, ` : ''}{time(item.createdAt)}
                           </time>
                         )}

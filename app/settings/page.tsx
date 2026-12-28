@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { VoiceSettings } from "@/components/voice-settings";
 import { useToast } from "@/hooks/use-toast";
 import { DIRECTORY, isAgent } from "@/lib/providers/directory";
 import { ConductorSettings, DEFAULT_CONDUCTOR, resolveConductor } from "@/lib/conductor";
@@ -474,6 +475,8 @@ export default function SettingsPage() {
           </form>
         </CardContent>
       </Card>
+
+      <VoiceSettings />
 
       {/* Prompt Lab: the orchestration prompts + context knobs */}
       <Card>

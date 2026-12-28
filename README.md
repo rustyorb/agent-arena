@@ -137,13 +137,11 @@ Claude, GPT, Grok and OpenRouter models use their vendor's own search, and Claud
 
 ### 🗣️ Voice Mode
 
-Toggle the speaker icon and personas **speak their lines aloud** via the Web Speech API — zero dependencies, zero API cost. Each persona's voice is deterministic, derived from a hash $h$ of their ID:
+Personas **speak their lines aloud**, live or in a replay, each in a voice nobody else in the chat has. Pick a voice on a persona's page, or let the arena cast them.[^voice]
 
-$$
-\text{pitch} = 0.75 + \tfrac{h \bmod 7}{10}, \qquad \text{rate} = 0.9 + \tfrac{(h \gg 3) \bmod 5}{13.\overline{3}}
-$$
+Set a service up under **Voices** in Settings: [Kokoro](https://github.com/remsky/Kokoro-FastAPI) on your own computer (free), OpenRouter, Venice, NanoGPT, Gemini, X.AI, ElevenLabs, or any server with OpenAI's `/audio/speech`. Keys you already saved are reused, and the cost comes out of the chat's budget. With none of them, your browser's own voices do the reading.
 
-Same persona, same voice, every time.[^voice]
+**Make a podcast of it** in the chat's menu turns the whole conversation into one WAV file. It says what it will cost first. The voices are AI-generated, and the file says so.
 
 ### 🎬 Cinematic Replay
 
@@ -290,7 +288,7 @@ graph TB
     subgraph Client["🖥️ Browser"]
         UI[React UI]
         LS[("localStorage<br/><small>agent-arena-keys · models-* · voice pref</small>")]
-        TTS[🗣️ Web Speech API]
+        TTS[🗣️ Reads aloud]
     end
 
     subgraph Server["⚙️ Next.js Server"]
@@ -368,7 +366,8 @@ agent-arena/
 │   ├── providers/                    # 7 adapters behind one interface
 │   ├── orchestrator/                 # TurnManager + engine
 │   ├── matchups.ts                   # ⚡ The six preset arenas
-│   ├── voice.ts                      # 🗣️ Deterministic TTS voices
+│   ├── speech/                       # 🗣️ Voice services, clips, podcast
+│   ├── voice.ts                      # The browser's own voices, as a fallback
 │   ├── extract-json.ts               # Fishes JSON out of chatty models
 │   └── db.ts                         # Prisma singleton
 │
@@ -385,7 +384,7 @@ agent-arena/
 | **Language** | [TypeScript 5](https://www.typescriptlang.org/) |
 | **Styling** | [Tailwind CSS 3](https://tailwindcss.com/) + [shadcn/ui](https://ui.shadcn.com/) + [Radix](https://www.radix-ui.com/) |
 | **Database** | SQLite via [Prisma 7](https://www.prisma.io/) |
-| **Speech** | Web Speech API <sub>(the browser's, free, already installed)</sub> |
+| **Speech** | Eight voice services, or the browser's own <sub>(free, already installed)</sub> |
 | **Icons** | [Lucide React](https://lucide.dev/) |
 
 ---
