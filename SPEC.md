@@ -63,7 +63,7 @@ A web application that orchestrates autonomous multi-agent AI conversations and 
 ### 4. Chat Interface (`/chat/[id]`)
 - Message display with:
   - Persona avatar + name
-  - Model badge (e.g., "gpt-4o")
+  - Model badge (e.g., "gpt-6.2-sol")
   - Timestamp
   - Message content (markdown rendered)
 - Control panel:
@@ -162,13 +162,13 @@ model ApiKey {
 │ ┌─────────────┐ ┌─────────────────────────────────┐ │
 │ │ Personas    │ │ Chat Area                       │ │
 │ │ ─────────── │ │                                 │ │
-│ │ 🤖 Claude   │ │ 🤖 Claude (claude-3-opus)       │ │
+│ │ 🤖 Claude   │ │ 🤖 Claude (claude-opus-5-6)     │ │
 │ │ 🧠 GPT      │ │ "I think the key insight is..." │ │
 │ │ 🔮 Grok     │ │                                 │ │
-│ │             │ │ 🧠 GPT (gpt-4o)                 │ │
+│ │             │ │ 🧠 GPT (gpt-6.2-sol)            │ │
 │ │ [+ Add]     │ │ "Building on that point..."     │ │
 │ │             │ │                                 │ │
-│ └─────────────┘ │ 🔮 Grok (grok-2)                │ │
+│ └─────────────┘ │ 🔮 Grok (grok-4.7)              │ │
 │                 │ "Actually, I disagree..."       │ │
 │ ┌─────────────┐ │                                 │ │
 │ │ History     │ ├─────────────────────────────────┤ │

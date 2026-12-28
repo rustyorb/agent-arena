@@ -1,4 +1,5 @@
 import { DIRECTORY, isAgent } from "./directory";
+import type { ModelFacts } from "./listing";
 
 // Which settings still do something on which model. Safe to import in the browser.
 
@@ -28,3 +29,8 @@ export function contextWindow(provider: string, model: string, localContext: num
       return DIRECTORY.some((p) => p.id === provider) ? 128_000 : localContext;
   }
 }
+
+// The same, for a model we may know more about. What it could be given at most
+// never decides how much a local one gets: all of it wouldn't fit.
+export const windowOf = (provider: string, model: string, facts: ModelFacts, localContext: number) =>
+  facts.context ?? Math.min(contextWindow(provider, model, localContext), facts.maxContext ?? Infinity);

@@ -10,6 +10,9 @@ import { Badge } from "@/components/ui/badge";
 import { VoiceSettings } from "@/components/voice-settings";
 import { useToast } from "@/hooks/use-toast";
 import { DIRECTORY, isAgent } from "@/lib/providers/directory";
+import { isLocalServer } from "@/lib/local-models";
+import { LocalLineup } from "@/components/local-lineup";
+import { useLocalServers } from "@/lib/use-local-servers";
 import { ConductorSettings, DEFAULT_CONDUCTOR, resolveConductor } from "@/lib/conductor";
 
 type ProviderStatus = "unconfigured" | "testing" | "valid" | "invalid";
@@ -69,6 +72,7 @@ export default function SettingsPage() {
   const [opened, setOpened] = useState<string[]>([]); // cards that stay, whatever is typed in them
   const [search, setSearch] = useState("");
   const [conductor, setConductor] = useState<ConductorSettings>(DEFAULT_CONDUCTOR);
+  const [servers, lookAtServers] = useLocalServers();
   const { toast } = useToast();
 
   useEffect(() => {
@@ -165,8 +169,16 @@ export default function SettingsPage() {
           body: JSON.stringify({ apiUrl: urls[id] || DIRECTORY.find((p) => p.id === id)!.url }),
         });
         const data = await res.json();
-        // Installed is all an agent needs to be, so it's ready to pick right away
-        if (data.valid && isAgent(id)) localStorage.setItem(`models-${id}`, JSON.stringify(data.models));
+        // Agents and local servers need no key, so they're ready to pick right away
+        if (data.valid) localStorage.setItem(`models-${id}`, JSON.stringify(data.models));
+        // Without a saved address, chats use the one the server was started with.
+        // If nobody's there, they have to go to the one that just answered.
+        if (data.valid && isLocalServer(id) && !urls[id] && !(await lookAtServers())?.[id].up) {
+          const savedUrls = JSON.parse(localStorage.getItem("agent-arena-urls") || "{}");
+          savedUrls[id] = DIRECTORY.find((p) => p.id === id)!.url;
+          localStorage.setItem("agent-arena-urls", JSON.stringify(savedUrls));
+          await lookAtServers();
+        }
         setProviders((prev) =>
           prev.map((p) =>
             p.id === id
@@ -221,6 +233,7 @@ export default function SettingsPage() {
         if (Array.isArray(data.models)) {
           localStorage.setItem(`models-${providerId}`, JSON.stringify(data.models));
         }
+        if (isLocalServer(providerId)) lookAtServers();
 
         toast({ title: "Success", description: `${provider.name} connected! Found ${data.modelCount} models.` });
       } else {
@@ -417,6 +430,8 @@ export default function SettingsPage() {
           </Card>
         ))}
       </div>
+
+      <LocalLineup servers={servers} onLookAgain={lookAtServers} />
 
       <Card>
         <CardHeader>

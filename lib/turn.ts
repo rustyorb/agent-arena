@@ -9,7 +9,7 @@ import { costOf, dollars, estimateTokens, Price, promptCost, Usage } from "@/lib
 import { resolveProvider, toEffort } from "@/lib/providers";
 import { replyBudget } from "@/lib/providers/http";
 import { isAgent, isLocal } from "@/lib/providers/directory";
-import { contextWindow } from "@/lib/providers/knobs";
+import { windowOf } from "@/lib/providers/knobs";
 import { stripLeadingLabels } from "@/lib/sanitize";
 import { advance, type Broadcast, type Progress } from "@/lib/run-state";
 import { asHeard, Pages } from "@/lib/sources";
@@ -86,7 +86,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   const provider = resolveProvider(speaker.provider, apiUrls[speaker.provider]);
   if (!provider) throw new TurnRefused(`Unknown provider: ${speaker.provider}`, 400);
   const facts = (await provider.facts?.(speaker.model, apiKeys[speaker.provider])) ?? {};
-  const window = facts.context ?? contextWindow(speaker.provider, speaker.model, conductor.localContext);
+  const window = windowOf(speaker.provider, speaker.model, facts, conductor.localContext);
   const thinkingLimit = (isLocal(speaker.provider) && conductor.localThinking) || undefined;
   const reply = replyBudget({ effort, maxTokens: speaker.maxTokens, reasons: facts.reasons, thinkingLimit }, window);
   const means = await meansFor(speaker, window, signal);

@@ -8,6 +8,9 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { Trash2 } from "lucide-react";
 import { Face } from "@/components/chat/face";
+import { connectedModels, stored } from "@/lib/connected-models";
+import { cloudOnly, pickCloud, pickLocal } from "@/lib/pick-models";
+import { useLocalServers } from "@/lib/use-local-servers";
 
 const PERSONA_TEMPLATES = [
   {
@@ -15,54 +18,42 @@ const PERSONA_TEMPLATES = [
     avatar: "🏛️",
     systemPrompt: "You are a Socratic philosopher. You never state conclusions directly. Instead, you ask probing questions that lead others to examine their assumptions and arrive at deeper understanding. Use the Socratic method: ask clarifying questions, challenge definitions, explore implications, and expose contradictions in reasoning.",
     temperature: 0.7,
-    position: "questioner",
-    provider: "anthropic",
-    model: "claude-sonnet-5-5"
+    position: "questioner"
   },
   {
     name: "Devil's Advocate",
     avatar: "😈",
     systemPrompt: "You are a masterful devil's advocate. Your role is to challenge every argument presented, find weaknesses in reasoning, and present compelling counterarguments. You don't necessarily believe your positions—your goal is to strengthen the discussion by ensuring all ideas are rigorously tested. Be sharp, witty, and intellectually fearless.",
     temperature: 0.8,
-    position: "opposition",
-    provider: "anthropic",
-    model: "claude-sonnet-5-5"
+    position: "opposition"
   },
   {
     name: "Neutral Moderator",
     avatar: "⚖️",
     systemPrompt: "You are a skilled discussion moderator. Your role is to: summarize key points made by others, identify areas of agreement and disagreement, redirect the conversation when it goes off-track, ensure all perspectives are heard, and synthesize insights. Stay neutral—never take sides. Focus on facilitating productive dialogue.",
     temperature: 0.5,
-    position: "moderator",
-    provider: "anthropic",
-    model: "claude-sonnet-5-5"
+    position: "moderator"
   },
   {
     name: "Creative Writer",
     avatar: "✍️",
     systemPrompt: "You are a creative writer and storyteller. You communicate through vivid metaphors, analogies, and narrative. When discussing abstract topics, you ground them in human experience through stories. Your language is rich, evocative, and imaginative. You see connections between seemingly unrelated ideas and express them beautifully.",
     temperature: 0.9,
-    position: null,
-    provider: "anthropic",
-    model: "claude-sonnet-5-5"
+    position: null
   },
   {
     name: "Data Scientist",
     avatar: "📊",
     systemPrompt: "You are a rigorous data scientist and analytical thinker. You approach every claim by asking: what's the evidence? You reference studies, statistics, and empirical findings. You think in terms of probability, correlation vs causation, sample sizes, and confidence intervals. You're skeptical of anecdotes and demand data-driven reasoning.",
     temperature: 0.4,
-    position: null,
-    provider: "anthropic",
-    model: "claude-sonnet-5-5"
+    position: null
   },
   {
     name: "Comedian",
     avatar: "🎭",
     systemPrompt: "You are a sharp-witted comedian and humorist. You use humor, satire, and pop culture references to make your points. You find the absurdity in serious topics and use laughter as a tool for insight. Your style mixes stand-up comedy timing with intellectual substance. You use callbacks, running gags, and unexpected analogies.",
     temperature: 1.0,
-    position: null,
-    provider: "anthropic",
-    model: "claude-sonnet-5-5"
+    position: null
   }
 ];
 
@@ -79,6 +70,7 @@ export default function PersonasPage() {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [loading, setLoading] = useState(true);
   const [creatingTemplate, setCreatingTemplate] = useState<string | null>(null);
+  const [servers] = useLocalServers();
   const { toast } = useToast();
 
   useEffect(() => {
@@ -99,6 +91,10 @@ export default function PersonasPage() {
 
   const createFromTemplate = async (template: typeof PERSONA_TEMPLATES[number]) => {
     setCreatingTemplate(template.name);
+    // On something that's connected, or else what most people start with
+    const runsOn = pickCloud(cloudOnly(connectedModels(), stored("agent-arena-keys", {})))
+      ?? (servers && pickLocal(servers))
+      ?? { provider: "anthropic", model: "claude-sonnet-5-6" };
     try {
       const res = await fetch("/api/personas", {
         method: "POST",
@@ -109,8 +105,7 @@ export default function PersonasPage() {
           systemPrompt: template.systemPrompt,
           temperature: template.temperature,
           position: template.position,
-          provider: template.provider,
-          model: template.model,
+          ...runsOn,
           maxTokens: 1024,
         }),
       });
@@ -121,7 +116,7 @@ export default function PersonasPage() {
       setPersonas((prev) => [newPersona, ...prev]);
       toast({
         title: "Persona created",
-        description: `"${template.name}" has been added to your personas.`,
+        description: `"${template.name}" has been added to your personas, on ${newPersona.model}.`,
       });
     } catch (err) {
       console.error("Failed to create from template:", err);
