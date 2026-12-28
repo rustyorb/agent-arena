@@ -7,7 +7,7 @@ import { ChatConfig, ChatMessage, Effort } from "./types";
 // bigger budget here.
 const THINKING_FLOOR: Record<Effort, number> = { low: 4096, medium: 8192, high: 16384, max: 32768 };
 
-export function thinkingTokenBudget({ maxTokens, effort = "low" }: ChatConfig): number {
+export function thinkingTokenBudget({ maxTokens, effort = "low" }: Pick<ChatConfig, "maxTokens" | "effort">): number {
   return Math.max(THINKING_FLOOR[effort], (maxTokens ?? 1024) * 2);
 }
 

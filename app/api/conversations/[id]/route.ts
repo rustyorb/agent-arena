@@ -24,7 +24,7 @@ export async function PATCH(
 ) {
   const { id } = await params;
   const body = await request.json();
-  const { title, topic, mode, status } = body;
+  const { title, topic, mode, status, budgetUsd } = body;
 
   const conversation = await prisma.conversation.update({
     where: { id },
@@ -33,6 +33,7 @@ export async function PATCH(
       ...(topic !== undefined && { topic }),
       ...(mode !== undefined && { mode }),
       ...(status !== undefined && { status }),
+      ...(budgetUsd !== undefined && { budgetUsd: Math.max(0, Number(budgetUsd) || 0) }),
     },
   });
 

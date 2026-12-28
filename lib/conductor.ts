@@ -3,8 +3,9 @@
 // localStorage `agent-arena-conductor`, sent with each /api/chat request.
 
 export interface ConductorSettings {
-  historyDepth: number; // how many recent messages each persona sees
-  messageCap: number; // debate messages before the conversation auto-stops
+  historyDepth: number; // how many recent messages each persona sees; 0 = all of them
+  messageCap: number; // turns before "Keep going" stops by itself; 0 = never
+  localContext: number; // tokens of context to use on local models
   openingPrompt: string; // first turn; {topic} is replaced with the conversation topic
   turnPrompt: string; // every subsequent turn
   styleSuffix: string; // appended to every persona's system prompt
@@ -13,8 +14,9 @@ export interface ConductorSettings {
 }
 
 export const DEFAULT_CONDUCTOR: ConductorSettings = {
-  historyDepth: 40,
-  messageCap: 20,
+  historyDepth: 0,
+  messageCap: 0,
+  localContext: 8192,
   openingPrompt:
     'The conversation topic is: "{topic}". Open the conversation in your own voice — set the tone and give the others something to respond to.',
   turnPrompt:
@@ -36,8 +38,9 @@ export const MODE_SEASONING: Record<string, string> = {
 // Merge a partial (possibly untrusted) conductor with defaults, clamping numbers.
 export function resolveConductor(partial?: Partial<ConductorSettings>): ConductorSettings {
   const merged = { ...DEFAULT_CONDUCTOR, ...(partial || {}) };
-  merged.historyDepth = Math.min(500, Math.max(1, Number(merged.historyDepth) || DEFAULT_CONDUCTOR.historyDepth));
-  merged.messageCap = Math.min(500, Math.max(2, Number(merged.messageCap) || DEFAULT_CONDUCTOR.messageCap));
+  merged.historyDepth = Math.max(0, Math.floor(Number(merged.historyDepth) || 0));
+  merged.messageCap = Math.max(0, Math.floor(Number(merged.messageCap) || 0));
+  merged.localContext = Math.min(1_000_000, Math.max(2048, Number(merged.localContext) || DEFAULT_CONDUCTOR.localContext));
   merged.openingPrompt = String(merged.openingPrompt || DEFAULT_CONDUCTOR.openingPrompt);
   merged.turnPrompt = String(merged.turnPrompt || DEFAULT_CONDUCTOR.turnPrompt);
   merged.styleSuffix = String(merged.styleSuffix ?? DEFAULT_CONDUCTOR.styleSuffix);

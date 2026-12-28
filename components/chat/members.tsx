@@ -8,8 +8,51 @@ import { shortModel, ThoughtLanes } from '@/components/chat/thread'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import type { Arena } from '@/lib/use-arena'
-import { HUMAN_ID } from '@/lib/use-arena'
-import { cn } from '@/lib/utils'
+import { dollars } from '@/lib/pricing'
+import { ArenaMessage, HUMAN_ID, spendOf } from '@/lib/use-arena'
+
+const spent = (messages: ArenaMessage[]) => {
+  const { total, unpriced } = spendOf(messages)
+  return total ? dollars(total) : unpriced ? 'price unknown' : messages.some((m) => m.outputTokens) ? 'free' : ''
+}
+
+function Budget({ arena }: { arena: Arena }) {
+  const { conversation, messages, spend, setBudget } = arena
+  const limit = conversation!.budgetUsd
+  const [draft, setDraft] = useState<string | null>(null)
+  const read = messages.reduce((n, m) => n + (m.inputTokens ?? 0), 0)
+  const cached = messages.reduce((n, m) => n + (m.cachedTokens ?? 0), 0)
+  const save = () => {
+    if (draft !== null && Number(draft) !== limit) setBudget(Number(draft))
+    setDraft(null)
+  }
+  return (
+    <section className="border-t pt-4 text-sm">
+      <h3 className="font-semibold">Cost</h3>
+      <div className="mt-2 flex items-center justify-between gap-3">
+        <span>{dollars(spend.total)} spent</span>
+        <label className="flex items-center gap-1.5 text-muted-foreground">
+          stop at $
+          <input
+            type="number" min={0} step={0.5} value={draft ?? limit} onChange={(e) => setDraft(e.target.value)}
+            onBlur={save} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+            className="w-16 rounded-md border border-input bg-background px-2 py-1 tabular-nums text-foreground"
+          />
+        </label>
+      </div>
+      {limit > 0 && (
+        <div className="mt-2 h-1 rounded-full bg-muted">
+          <div className="h-1 rounded-full bg-foreground transition-[width]" style={{ width: `${Math.min(100, (spend.total / limit) * 100)}%` }} />
+        </div>
+      )}
+      <p className="mt-2 text-xs text-muted-foreground">
+        {limit > 0 ? '' : 'No limit set. '}
+        {cached > 0 && `${Math.round((cached / read) * 100)}% of what they re-read came from cache. `}
+        {spend.unpriced > 0 && `${spend.unpriced} turns ran on models with no known price and aren’t counted.`}
+      </p>
+    </section>
+  )
+}
 
 const MODES: Record<string, string> = {
   free: 'Free conversation', debate: 'Debate', interview: 'Interview', 'round-robin': 'Round robin',
@@ -53,7 +96,10 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
                         {live?.personaId === p.id ? 'typing' : scoreboard ? `${score} points` : total ? `${Math.round((said / total) * 100)}% of the talk` : ''}
                       </span>
                     </div>
-                    <div className="truncate text-xs text-muted-foreground">{shortModel(p.model)}, {p.effort} effort</div>
+                    <div className="flex justify-between gap-2 text-xs text-muted-foreground">
+                      <span className="truncate">{shortModel(p.model)}, {p.effort} effort</span>
+                      <span className="shrink-0">{spent(messages.filter((m) => m.personaId === p.id))}</span>
+                    </div>
                   </div>
                 </div>
                 <div className="ml-12 mt-1.5">
@@ -126,7 +172,9 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
           </section>
         )}
 
-        <section className={cn('border-t pt-4 text-sm')}>
+        <Budget arena={arena} />
+
+        <section className="border-t pt-4 text-sm">
           <h3 className="font-semibold">What they’re talking about</h3>
           <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{conversation.topic}</p>
           <p className="mt-3 text-muted-foreground">{MODES[conversation.mode] ?? conversation.mode}</p>

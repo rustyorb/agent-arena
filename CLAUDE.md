@@ -35,6 +35,7 @@ Each file exports an object implementing the `AIProvider` interface (`types.ts`)
 - **Temperature** isn't sent to Claude or OpenAI reasoning models. `knobs.ts` is the browser-safe answer to which settings still do something
 - Thinking counts against the output cap, so thinking models go through `thinkingTokenBudget()`, which grows with effort and always at least doubles what was asked, so the empty-turn retry still raises it
 - `ChatConfig.instruction` is this turn's stage direction. It travels separately from `messages` because it moves every turn, and a prompt cache has to end just before it
+- **Prompt caching depends on the start of the prompt not changing.** Anthropic and GPT-5.6+ get an explicit cache mark at the end of the history; X.AI and older GPTs cache by themselves and get a `cacheKey`. Anything new that varies per turn belongs after the history, not before it
 - Ollama's `/api/chat` has no top-level `system` field. The persona prompt must stay in `messages`
 - OpenClaw's `model` names an agent, `openclaw/<agentId>`, listed from the gateway's `GET /v1/models`. The gateway serves none of this until `gateway.http.endpoints.responses.enabled: true`. The key is optional
 - Local base URLs default to `192.168.0.177` (LM Studio on port `6969`), overridable with `LMSTUDIO_URL`, `OLLAMA_URL`, `OPENCLAW_URL`
@@ -44,6 +45,8 @@ Each file exports an object implementing the `AIProvider` interface (`types.ts`)
 
 - **`lib/turn.ts`**: `runTurn()` is one whole turn: load the conversation, pick the speaker, build the prompt, stream, retry an empty reply once, save. `/api/chat` just relays its events. An aborted turn is not saved
 - **`lib/orchestrator/turn-manager.ts`**: decides who speaks next per mode (free/debate/interview/round-robin) and builds the prompt
+- **How much history they see:** all of it, unless it outgrows the model. `contextWindow()` in `knobs.ts` has the sizes; local and custom servers use the Prompt Lab's `localContext`. The oldest messages are then dropped a quarter-window at a time (one per turn would break caching), and the speaker is reminded of their opening
+- **Money:** providers yield a `usage` event, `lib/pricing.ts` turns it into dollars, and it's stored on the message. An unknown price is `null`, never 0. `Conversation.budgetUsd` (default 5, 0 = none) is checked before each turn, so it can overshoot by one reply at most. Prices were copied from vendor pages; update them there
 - `Message.thinking` is stored but never put in anybody's prompt, not even the thinker's
 
 ### State Management
@@ -81,7 +84,7 @@ Hybrid approach — API keys stored in browser `localStorage` (key: `agent-arena
 
 Prisma 7: the client is generated into `lib/generated/prisma` (gitignored) and imported from there, never from `@prisma/client`. The URL lives in `lib/database-url.ts`, shared by the app and `prisma.config.ts`; the default is `file:./prisma/dev.db`, relative to the project root. `lib/db.ts` sets the SQLite adapter's `timestampFormat` to `unixepoch-ms` to match rows written by Prisma 5. Don't remove it: mixed formats break every `orderBy: createdAt`.
 
-Schema at `prisma/schema.prisma` with 4 models: `Persona`, `Conversation`, `Message`, `ApiKey`. The `Conversation.personas` field stores a JSON-stringified array of persona IDs, `Conversation.status` tracks lifecycle (`created`/`running`/`paused`/`stopped`), `Conversation.judgeId` optionally names a judge persona (never a combatant), and `Conversation.scores` holds the accumulated JSON scoreboard (`{rounds, lastJudgedCount, totals, winner?}`). `Message.isJudge` flags judge verdict messages — they're excluded from turn-taking history and the 20-message cap. Messages cascade-delete with their conversation.
+Schema at `prisma/schema.prisma` with 4 models: `Persona`, `Conversation`, `Message`, `ApiKey`. The `Conversation.personas` field stores a JSON-stringified array of persona IDs, `Conversation.status` tracks lifecycle (`created`/`running`/`paused`/`stopped`), `Conversation.judgeId` optionally names a judge persona (never a combatant), and `Conversation.scores` holds the accumulated JSON scoreboard (`{rounds, lastJudgedCount, totals, winner?}`). `Message.isJudge` flags judge verdict messages — they're excluded from turn-taking history and the turn cap. Messages cascade-delete with their conversation.
 
 ### UI
 

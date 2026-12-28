@@ -61,13 +61,17 @@ export const openai: AIProvider = {
           ? { reasoning: { effort: config.effort === "max" ? "xhigh" : config.effort ?? "low", summary: "auto" } }
           : { temperature: config.temperature ?? 0.7 }),
         store: false,
+        prompt_cache_key: config.cacheKey,
       },
-      [
+      {
+        cacheBreakpoints: /^gpt-(5\.[6-9]|[6-9])/.test(config.model),
+        fallbacks: [
         // Summaries need a verified organization
         { match: /summar/i, apply: (b) => { delete b.reasoning?.summary; } },
         { match: /xhigh/i, apply: (b) => { if (b.reasoning) b.reasoning.effort = "high"; } },
         ...dropping("reasoning", "temperature"),
-      ]
+        ],
+      }
     );
   },
 };

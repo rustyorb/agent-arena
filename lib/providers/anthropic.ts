@@ -65,7 +65,11 @@ export const anthropic: AIProvider = {
           role: m.role,
           content:
             config.instruction && i === rest.length - 1
-              ? [{ type: "text", text: m.content }, { type: "text", text: config.instruction }]
+              ? [
+                  // Everything up to here comes back unchanged next turn
+                  { type: "text", text: m.content, cache_control: { type: "ephemeral" } },
+                  { type: "text", text: config.instruction },
+                ]
               : m.content,
         })),
         stream: true,
@@ -89,8 +93,18 @@ export const anthropic: AIProvider = {
     );
 
     let thoughts = 0;
+    const usage = { input: 0, output: 0, cached: 0, cacheWrite: 0 };
     for await (const json of readJsonStream(res)) {
-      if (json.type === "content_block_start" && json.content_block?.type === "thinking") {
+      if (json.type === "message_start") {
+        const u = json.message.usage;
+        usage.cached = u.cache_read_input_tokens ?? 0;
+        usage.cacheWrite = u.cache_creation_input_tokens ?? 0;
+        usage.input = u.input_tokens + usage.cached + usage.cacheWrite;
+      } else if (json.type === "message_delta") {
+        usage.output = json.usage?.output_tokens ?? 0;
+      } else if (json.type === "message_stop") {
+        yield { type: "usage", usage };
+      } else if (json.type === "content_block_start" && json.content_block?.type === "thinking") {
         if (thoughts++) yield { type: "thinking", text: "\n\n" };
       } else if (json.type === "content_block_delta") {
         if (json.delta?.thinking) yield { type: "thinking", text: json.delta.thinking };

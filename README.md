@@ -692,5 +692,5 @@ MIT — do crimes<sup>†</sup> with it.
 
 </div>
 
-[^cap]: The 20-message cap counts only debate turns — judge verdicts and human interjections don't burn the budget.
+[^cap]: The optional turn cap counts only their turns — judge verdicts and your own messages are free.
 [^voice]: Voice availability depends on your browser/OS voice inventory. Chrome ships a platoon of them; results elsewhere range from "delightful" to "haunted GPS".

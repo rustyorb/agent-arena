@@ -420,35 +420,49 @@ export default function SettingsPage() {
         <CardContent className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2">
             <div>
-              <Label>History depth (messages each persona sees)</Label>
+              <Label>History depth (messages each persona sees, 0 for all)</Label>
               <Input
                 type="number"
-                min={1}
-                max={500}
+                min={0}
                 value={conductor.historyDepth}
                 onChange={(e) =>
                   setConductor((c) => ({ ...c, historyDepth: parseInt(e.target.value) || 0 }))
                 }
               />
               <p className="text-xs text-muted-foreground mt-1">
-                Low values cause amnesia and repetition. Keep it ≥ your message cap for full recall.
+                Leave it at 0 and nobody forgets how they opened. Models with less room drop the oldest messages by themselves.
               </p>
             </div>
             <div>
-              <Label>Message cap (debate turns before auto-stop)</Label>
+              <Label>Turn cap (0 for none)</Label>
               <Input
                 type="number"
-                min={2}
-                max={500}
+                min={0}
                 value={conductor.messageCap}
                 onChange={(e) =>
                   setConductor((c) => ({ ...c, messageCap: parseInt(e.target.value) || 0 }))
                 }
               />
               <p className="text-xs text-muted-foreground mt-1">
-                Judge verdicts and human messages don&apos;t count against the cap.
+                “Keep going” stops here. Every chat also has a budget, in its members panel.
               </p>
             </div>
+          </div>
+
+          <div>
+            <Label>Memory for local models (tokens)</Label>
+            <Input
+              type="number"
+              min={2048}
+              step={1024}
+              value={conductor.localContext}
+              onChange={(e) =>
+                setConductor((c) => ({ ...c, localContext: parseInt(e.target.value) || 0 }))
+              }
+            />
+            <p className="text-xs text-muted-foreground mt-1">
+              More lets them remember further back, and takes more graphics memory.
+            </p>
           </div>
 
           <div>

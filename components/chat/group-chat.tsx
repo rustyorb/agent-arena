@@ -13,6 +13,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
+import { dollars } from '@/lib/pricing'
 import type { Arena } from '@/lib/use-arena'
 
 const icon = 'grid h-9 w-9 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -55,7 +56,9 @@ export function GroupChat({ arena }: { arena: Arena }) {
               </span>
             </span>
           </button>
-          <span className="hidden shrink-0 text-sm tabular-nums text-muted-foreground sm:block">{turns} of {cap} turns</span>
+          <span className="hidden shrink-0 text-sm text-muted-foreground sm:block">
+            {turns}{cap ? ` of ${cap}` : ''} turns{arena.spend.total ? `, ${dollars(arena.spend.total)}` : ''}
+          </span>
           {arena.voiceOn && (
             <button type="button" onClick={arena.toggleVoice} aria-label="Stop reading turns aloud" title="Reading turns aloud" className={icon}><Volume2 className="h-5 w-5" /></button>
           )}
