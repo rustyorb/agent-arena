@@ -40,6 +40,7 @@ export async function removeMessage(conversationId: string, id: string, andAfter
     const counts = (m: (typeof messages)[number]) => !m.isJudge && m.personaId !== HUMAN_ID && m.personaId !== NARRATOR_ID;
     const judged = messages.filter(counts).slice(0, scores.lastJudgedCount);
     scores.lastJudgedCount = judged.filter((m) => !gone.includes(m)).length;
+    if (gone.some((m) => m.verdict && JSON.parse(m.verdict).winner)) delete scores.winner;
     await prisma.conversation.update({ where: { id: conversationId }, data: { scores: JSON.stringify(scores) } });
   }
   return messages[at];

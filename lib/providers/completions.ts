@@ -2,9 +2,10 @@
 // custom provider.
 import type { Usage } from "../pricing";
 import { parseArgs } from "../tools";
+import { completionsFormat, steppingDown } from "./format";
 import { dropping, Fallback, noTools, noWebSearch, postJson, readJsonStream, replyBudget, withInstruction } from "./http";
 import type { ModelFacts } from "./listing";
-import { ChatConfig, ChatEvent } from "./types";
+import { ChatConfig, ChatEvent, StopReason } from "./types";
 
 export async function* streamCompletions(
   name: string,
@@ -40,6 +41,7 @@ export async function* streamCompletions(
     ...(config.presencePenalty ? { presence_penalty: config.presencePenalty } : {}),
     stream: true,
     stream_options: { include_usage: true },
+    ...completionsFormat(config.format, facts.structured),
     ...extra,
     ...(able && tools.length && { tools }),
   };
@@ -48,6 +50,10 @@ export async function* streamCompletions(
     const res = await postJson(name, `${baseUrl}/chat/completions`, headers, body, {
       signal: config.signal,
       fallbacks: step > 1 ? [] : [
+        ...steppingDown(
+          (b) => { if (b.response_format) b.response_format = { type: "json_object" }; },
+          (b) => { delete b.response_format; }
+        ),
         ...(config.webSearch ? [{ match: /web.?search/i, apply: noSearch }] : []),
         ...(body.tools ? [{ match: NO_TOOLS, apply: (b: any) => { delete b.tools; } }] : []),
         ...fallbacks,
@@ -97,6 +103,7 @@ async function* readAnswer(name: string, res: Response): AsyncGenerator<ChatEven
     }
   };
 
+  let stop: StopReason | undefined;
   for await (const json of readJsonStream(res)) {
     if (json.error) throw new Error(`${name} error: ${json.error.message ?? json.error}`);
     if (json.usage) {
@@ -111,6 +118,9 @@ async function* readAnswer(name: string, res: Response): AsyncGenerator<ChatEven
     }
     const choice = json.choices?.[0];
     const delta = choice?.delta;
+    const finish = choice?.finish_reason;
+    if (finish) stop ??= /length/.test(finish) ? "length" : finish === "content_filter" ? "refusal" : "end";
+    if (delta?.refusal) stop = "refusal";
     // The field name depends on the server
     const thinking = delta?.reasoning_content ?? delta?.reasoning;
     if (thinking) yield { type: "thinking", text: thinking };
@@ -131,6 +141,7 @@ async function* readAnswer(name: string, res: Response): AsyncGenerator<ChatEven
     for (const part of delta?.tool_calls ?? []) addCall(calls, part);
   }
   yield* saying(split.end());
+  if (stop) yield { type: "stop", reason: stop };
   if (usage) yield { type: "usage", usage };
 
   // The vendor's own tools aren't ours to run

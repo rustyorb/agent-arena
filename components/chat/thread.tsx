@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, MoreHorizontal } from 'lucide-react'
 import { Face, seatClass } from '@/components/chat/face'
 import { Lookups, SourceRow, withLinks } from '@/components/chat/sources'
+import { VerdictCard } from '@/components/chat/verdict'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { looksLikeAsciiArt } from '@/lib/ascii-art'
@@ -13,9 +14,11 @@ import type { Lookup, Source } from '@/lib/providers/types'
 import { readList } from '@/lib/sources'
 import type { ArenaMessage, CastMember } from '@/lib/use-arena'
 import { cn } from '@/lib/utils'
+import type { Verdict } from '@/lib/verdict'
 
 export interface ThreadItem extends Pick<ArenaMessage, 'id' | 'personaId' | 'personaName' | 'model' | 'content' | 'thinking' | 'isJudge' | 'createdAt'> {
   typing?: boolean // still being written
+  verdict?: string | null // JSON Verdict, from a judge
   costUsd?: number | null
   inputTokens?: number | null
   cachedTokens?: number | null
@@ -198,14 +201,18 @@ export function Thread({ items, cast, avatars, thoughts, tools, children }: {
             const day = newDay && <Marker>{dayName(item.createdAt)}</Marker>
 
             if (item.isJudge) {
+              const verdict: Verdict | null = item.verdict && !item.typing ? JSON.parse(item.verdict) : null
               return (
                 <Fragment key={item.id}>
                   {day}
                   <section className="mx-auto my-4 w-full max-w-xl rounded-2xl border bg-card px-5 py-4 text-sm leading-relaxed">
                     <h3 className="mb-1 flex items-center gap-2 font-semibold">
                       <span aria-hidden>{avatars[item.personaId] || '⚖️'}</span> {item.personaName}
+                      {verdict && <span className="ml-auto font-normal text-muted-foreground">{verdict.final ? 'Final verdict' : `Round ${verdict.round}`}</span>}
                     </h3>
-                    <p className="whitespace-pre-wrap text-muted-foreground">{item.content.replaceAll('**', '')}</p>
+                    {verdict
+                      ? <VerdictCard verdict={verdict} cast={cast} />
+                      : <p className="whitespace-pre-wrap text-muted-foreground">{item.content.replaceAll('**', '')}</p>}
                   </section>
                 </Fragment>
               )

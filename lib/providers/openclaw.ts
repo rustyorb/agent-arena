@@ -58,7 +58,8 @@ export const openclaw: AIProvider = {
   },
 
   async *chat(config: ChatConfig, apiKey?: string): AsyncGenerator<ChatEvent> {
-    yield* streamResponses(this.name, `${this.baseUrl}/v1/responses`, authHeaders(apiKey), config, {
+    // Its gateway has no field for a format
+    yield* streamResponses(this.name, `${this.baseUrl}/v1/responses`, authHeaders(apiKey), { ...config, format: undefined }, {
       temperature: config.temperature,
       max_output_tokens: config.maxTokens ?? 1024,
     });

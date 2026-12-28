@@ -1,8 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { collectText, resolveProvider, toEffort, ChatMessage } from "@/lib/providers";
+import { collectText, EFFORTS, resolveProvider, ChatMessage } from "@/lib/providers";
 import { speak } from "@/lib/speak";
-import { extractJson } from "@/lib/extract-json";
+import { askForJson, object, oneOf, pick, someWords, text, words } from "@/lib/ask-json";
 import { FIELDS, WRITABLE, WritableField, writingPrompt } from "@/lib/persona-writer";
+
+// `looseness` and `care` are the temperature and the effort. Under those names, a
+// provider would take a complaint about the schema for one about the settings.
+const PERSONA = object({
+  name: text("Short and memorable"),
+  avatar: text("Exactly one emoji"),
+  systemPrompt: text("2-4 sentences, in second person"),
+  position: text("Short debate stance, or empty"),
+  looseness: { type: "number" },
+  care: oneOf(...EFFORTS),
+});
 
 // POST /api/personas/generate — Persona Forge
 // Generates persona fields with AI. Three modes:
@@ -55,13 +66,13 @@ export async function POST(request: NextRequest) {
   const systemPrompt = `You are the Persona Forge: a designer of vivid AI debate personas for a multi-agent conversation arena. Personas you create will argue, debate, and banter with each other.
 
 Respond with ONLY a JSON object, no other text:
-{"name":"short memorable name","avatar":"exactly one emoji","systemPrompt":"2-4 sentences written in second person ('You are ...') defining personality, speaking style, and quirks","position":"short debate stance or null","temperature":0.9,"effort":"low"}
+{"name":"short memorable name","avatar":"exactly one emoji","systemPrompt":"2-4 sentences written in second person ('You are ...') defining personality, speaking style, and quirks","position":"short debate stance, or empty","looseness":0.9,"care":"low"}
 
 Rules:
-- temperature is a number between 0.0 and 2.0 matching how wild the persona is
+- looseness is a number between 0.0 and 2.0 matching how wild the persona is
 - systemPrompt must make the persona entertaining and DISTINCT — strong voice, strong opinions
 - avatar must be a single emoji character
-- effort is how hard they think before speaking: low, medium, high or max`;
+- care is how hard they think before speaking: low, medium, high or max`;
 
   let userContent: string;
   if (seed && seed.trim()) {
@@ -83,25 +94,20 @@ Rules:
   ];
 
   try {
-    const draft = speak(
+    const { value: persona } = await askForJson(
       provider,
-      { model, messages, temperature: 1.0, maxTokens: 1024 },
-      apiKeys[providerId]
+      { model, messages, temperature: 1.0, maxTokens: 1024, format: { name: "persona", schema: PERSONA } },
+      apiKeys[providerId],
+      // Locked fields always win over what the model returned
+      (made) => ({
+        name: existing.name?.trim() || words(made.name, "name") || "Unnamed",
+        avatar: existing.avatar?.trim() || words(made.avatar, "avatar") || "🎭",
+        systemPrompt: existing.systemPrompt?.trim() || someWords(made.systemPrompt, "systemPrompt"),
+        position: existing.position?.trim() || words(made.position ?? "", "position"),
+        temperature: Math.min(2, Math.max(0, Number(made.looseness ?? 0.9) || 0)),
+        effort: pick(made.care ?? "low", EFFORTS, "care"),
+      })
     );
-    const result = extractJson(await collectText(draft));
-
-    // Locked fields always win over what the model returned
-    const persona = {
-      name: existing.name?.trim() || String(result.name || "Unnamed"),
-      avatar: existing.avatar?.trim() || String(result.avatar || "🎭"),
-      systemPrompt: existing.systemPrompt?.trim() || String(result.systemPrompt || ""),
-      position: existing.position?.trim() || (result.position ? String(result.position) : ""),
-      temperature:
-        typeof result.temperature === "number"
-          ? Math.min(2, Math.max(0, result.temperature))
-          : 0.9,
-      effort: toEffort(result.effort),
-    };
 
     return NextResponse.json(persona);
   } catch (error) {

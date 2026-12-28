@@ -13,6 +13,7 @@ import { dollars } from '@/lib/pricing'
 import { isAgent } from '@/lib/providers/directory'
 import { isOutsider } from '@/lib/outsiders'
 import { ArenaMessage, spendOf } from '@/lib/use-arena'
+import { leader, MARKS } from '@/lib/verdict'
 
 const spent = (messages: ArenaMessage[], provider: string) => {
   if (isAgent(provider)) return messages.some((m) => m.outputTokens) ? 'on your plan' : ''
@@ -52,6 +53,7 @@ function Budget({ arena }: { arena: Arena }) {
       )}
       <p className="mt-2 text-xs text-muted-foreground">
         {limit > 0 ? '' : 'No limit set. '}
+        {conversation!.sideCostUsd >= 0.01 && `${dollars(conversation!.sideCostUsd)} of it went to reading along, or to verdicts that failed. `}
         {cached > 0 && `${Math.round((cached / read) * 100)}% of what they re-read came from cache. `}
         {spend.unpriced > 0 && `${spend.unpriced} turns ran on models with no known price and aren’t counted.`}
       </p>
@@ -73,6 +75,8 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
   const words = (text: string) => text.split(/\s+/).filter(Boolean).length
   const spoken = messages.filter((m) => !m.isJudge && !isOutsider(m.personaId))
   const total = spoken.reduce((n, m) => n + words(m.content), 0)
+  const ahead = scoreboard && leader(scoreboard)
+  const kin = judge ? cast.filter((p) => p.provider === judge.provider && p.model === judge.model) : []
   const best = Math.max(1, ...cast.map((p) => scoreboard?.totals[p.id]?.total ?? 0))
 
   return (
@@ -91,7 +95,7 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
             const marks = scoreboard?.totals[p.id]
             const score = marks?.total ?? 0
             const armed = whispers[p.id]
-            const bar = scoreboard ? score / best : total ? said / total : 0
+            const bar = scoreboard?.rounds ? score / best : total ? said / total : 0
             return (
               <li key={p.id} className={seatClass(seat)}>
                 <div className="flex items-center gap-3">
@@ -100,7 +104,7 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
                     <div className="flex items-baseline justify-between gap-2">
                       <Link href={`/personas/${p.id}`} title={`Edit ${p.name}`} className="who truncate font-semibold hover:underline">{p.name}</Link>
                       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                        {live?.personaId === p.id ? 'typing' : run?.nextSpeakerId === p.id ? 'up next' : scoreboard ? `${score} points` : total ? `${Math.round((said / total) * 100)}% of the talk` : ''}
+                        {live?.personaId === p.id ? 'typing' : run?.nextSpeakerId === p.id ? 'up next' : scoreboard?.rounds ? `${score.toFixed(1)} of 30` : total ? `${Math.round((said / total) * 100)}% of the talk` : ''}
                       </span>
                     </div>
                     <div className="flex justify-between gap-2 text-xs text-muted-foreground">
@@ -111,7 +115,7 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
                 </div>
                 <div className="ml-12 mt-1.5">
                   <div className="h-1 rounded-full bg-muted"><div className="h-1 rounded-full bg-[--c] transition-[width] duration-500" style={{ width: `${bar * 100}%` }} /></div>
-                  {marks && <p className="mt-1.5 text-xs text-muted-foreground">Logic {marks.logic}, persuasion {marks.persuasion}, style {marks.style}</p>}
+                  {marks && <p className="mt-1.5 text-xs text-muted-foreground">On average: {MARKS.map((m) => `${m} ${marks[m].toFixed(1)}`).join(', ')}</p>}
                   {armed ? (
                     <div className="mt-2 rounded-xl border border-dashed border-input px-3 py-2 text-sm">
                       <p>{armed}</p>
@@ -186,8 +190,9 @@ export function Members({ arena, thoughts, onClose }: { arena: Arena; thoughts: 
                 <div className="text-xs text-muted-foreground">Judge, scores every round</div>
               </div>
             </div>
+            {kin.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Runs on the same model as {kin.map((p) => p.name).join(' and ')}. Judges tend to favour their own.</p>}
             {scoreboard?.winner ? (
-              <p className="mt-3 text-sm"><b className="font-semibold">{scoreboard.winner.name} won.</b> {scoreboard.winner.statement}</p>
+              <p className="mt-3 text-sm"><b className="font-semibold">{scoreboard.winner.name} won.</b> {scoreboard.winner.statement}{ahead && ahead.personaId !== scoreboard.winner.personaId && ` The best average was ${ahead.name}’s.`}</p>
             ) : (
               <Button
                 size="sm" variant="outline" className="mt-3 w-full"

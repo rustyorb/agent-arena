@@ -23,6 +23,8 @@ interface Launch {
   web?: boolean; // may search the web
   servers?: McpServer[];
   mcpFile: string; // where to write them down, for a program that reads them from a file
+  schema?: string; // JSON its answer has to fit. Unset where it can't go in an argument
+  schemaFile?: string; // the same, in a file
 }
 
 interface Agent {
@@ -35,7 +37,7 @@ interface Agent {
   inline?: boolean; // has no flag for instructions, so they go on top of the prompt
   args(launch: Launch): string[];
   env?(launch: Launch): Record<string, string>;
-  read(output: AsyncIterable<any>, hasTools: boolean): AsyncGenerator<ChatEvent>;
+  read(output: AsyncIterable<any>, hasTools: boolean, structured: boolean): AsyncGenerator<ChatEvent>;
 }
 
 const LOOK_THINGS_UP = (folder: string) =>
@@ -60,7 +62,7 @@ const AGENTS: Agent[] = [
     signIn: "claude",
     models: [["default", "Your default"], ["fable", "Fable"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]],
     resumes: true,
-    args: ({ model, effort, session, systemFile, settingsFile, folder, web, servers, mcpFile }) => [
+    args: ({ model, effort, session, systemFile, settingsFile, folder, web, servers, mcpFile, schema }) => [
       "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
       // Leaves out the user's own hooks, memory, skills and MCP servers, and
       // keeps their login (--bare wouldn't). Safe mode would leave out the
@@ -69,11 +71,13 @@ const AGENTS: Agent[] = [
       "--strict-mcp-config", "--setting-sources", "",
       "--system-prompt-file", systemFile, "--settings", settingsFile,
       "--effort", effort,
-      "--max-turns", stepsFor(folder || web || servers), "--max-budget-usd", DOLLARS_PER_TURN,
+      // It answers to a schema through a tool of its own, which takes steps
+      "--max-turns", schema ? "4" : stepsFor(folder || web || servers), "--max-budget-usd", DOLLARS_PER_TURN,
       "--tools", [folder && "Read,Glob,Grep", web && "WebSearch"].filter(Boolean).join(","),
       ...(web || servers ? ["--allowedTools", [...(web ? ["WebSearch"] : []), ...(servers ? forClaude(servers).allowed : [])].join(",")] : []),
       ...(folder ? ["--add-dir", folder] : []),
       ...(folder || web || servers ? ["--permission-mode", "dontAsk"] : []),
+      ...(schema ? ["--json-schema", schema] : []),
       ...(model ? ["--model", model] : []),
       ...(session ? ["--resume", session] : []),
     ],
@@ -93,7 +97,7 @@ const AGENTS: Agent[] = [
     resumes: true,
     // Its sandbox stops writes, not reads, and on Windows Codex says itself it
     // can't be limited to a folder. So no shell, and no folder.
-    args: ({ model, effort, session, systemFile, web, servers }) => [
+    args: ({ model, effort, session, systemFile, web, servers, schemaFile }) => [
       "exec", ...(session ? ["resume", session] : ["--sandbox", "read-only"]),
       "--json", "--skip-git-repo-check", "--ignore-user-config",
       "-c", `model_instructions_file='${systemFile}'`,
@@ -103,6 +107,7 @@ const AGENTS: Agent[] = [
       ...(servers ? forCodex(servers).args : []),
       ...["apps", "browser_use", "computer_use", "image_generation", "memories", "plugins", "shell_tool", "unified_exec"]
         .flatMap((feature) => ["--disable", feature]),
+      ...(schemaFile ? ["--output-schema", schemaFile] : []),
       ...(model ? ["-m", model] : []),
       "-",
     ],
@@ -151,7 +156,7 @@ const AGENTS: Agent[] = [
 // Counted, but free: it's covered by the plan
 const onPlan = (input = 0, cached = 0, cacheWrite = 0, output = 0): Usage => ({ input, cached, cacheWrite, output, cost: 0 });
 
-async function* readClaudeStream(output: AsyncIterable<any>, hasTools: boolean): AsyncGenerator<ChatEvent> {
+async function* readClaudeStream(output: AsyncIterable<any>, hasTools: boolean, structured: boolean): AsyncGenerator<ChatEvent> {
   let aside = "";
   let replied = false;
   const lookups = new Map<string, Lookup>();
@@ -180,7 +185,9 @@ async function* readClaudeStream(output: AsyncIterable<any>, hasTools: boolean):
     if (delta?.thinking) yield { type: "thinking", text: delta.thinking };
     // With tools it talks to itself between lookups. Whether a message was
     // that or the actual reply only shows at its end.
-    if (delta?.text && !hasTools) yield { type: "text", text: delta.text };
+    if (structured) {
+      // What it says on the way doesn't matter, the answer is in the result
+    } else if (delta?.text && !hasTools) yield { type: "text", text: delta.text };
     else if (delta?.text) aside += delta.text;
     if (delta?.stop_reason && aside) {
       replied ||= delta.stop_reason !== "tool_use";
@@ -189,9 +196,10 @@ async function* readClaudeStream(output: AsyncIterable<any>, hasTools: boolean):
     }
     if (line.type === "result") {
       // Out of steps still leaves what it managed to say
-      if (line.is_error && line.subtype !== "error_max_turns") {
+      if (line.is_error && (structured || line.subtype !== "error_max_turns")) {
         throw new Error(line.result || line.errors?.join(" ") || "the run failed");
       }
+      if (structured) yield { type: "text", text: line.structured_output ? JSON.stringify(line.structured_output) : line.result ?? "" };
       const u = line.usage ?? {};
       const cached = u.cache_read_input_tokens ?? 0;
       const written = u.cache_creation_input_tokens ?? 0;
@@ -297,6 +305,11 @@ function createAgentProvider(agent: Agent): AIProvider {
       }));
       if (config.servers) writeFileSync(mcpFile, forClaude(config.servers).config);
 
+      const schemaFile = config.format && join(home, "schema.json");
+      if (schemaFile) writeFileSync(schemaFile, JSON.stringify(config.format!.schema));
+      // Quotes don't survive cmd.exe. The prompt asks for the shape as well.
+      const schema = config.format && !/\.(cmd|bat)$/i.test(program) ? JSON.stringify(config.format.schema) : undefined;
+
       const session = agent.resumes ? config.session?.id : undefined;
       const say = (messages: string) => [messages, config.instruction].filter(Boolean).join("\n\n");
 
@@ -307,7 +320,7 @@ function createAgentProvider(agent: Agent): AIProvider {
         const launch: Launch = {
           model: config.model === "default" ? undefined : config.model,
           effort: config.effort ?? "low",
-          session: resume, systemFile, settingsFile, mcpFile,
+          session: resume, systemFile, settingsFile, mcpFile, schema, schemaFile,
           ...(!wrapUp && { folder, web: config.webSearch, servers: config.servers }),
         };
         yield* agent.read(
@@ -315,7 +328,8 @@ function createAgentProvider(agent: Agent): AIProvider {
             program, args: agent.args(launch), env: agent.env?.(launch), input,
             cwd: home, signal: config.signal,
           }),
-          Boolean(folder || config.webSearch || config.servers) && !wrapUp
+          Boolean(folder || config.webSearch || config.servers) && !wrapUp,
+          agent.id === "claude-code" && schema !== undefined
         );
       };
 

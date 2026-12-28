@@ -49,6 +49,10 @@ export function settle(provider: string, model: string, usage: Usage[], price?: 
   };
 }
 
+// Everything a chat has cost: its messages, and what was spent around them
+export const spentOn = (chat: { sideCostUsd: number; messages: Array<{ costUsd: number | null }> }) =>
+  chat.messages.reduce((sum, m) => sum + (m.costUsd ?? 0), chat.sideCostUsd);
+
 // Works out who speaks next and has them speak. Yields progress as it happens
 // and saves the message at the end. An aborted turn is not saved.
 export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> {
@@ -96,7 +100,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   // The budget is checked against what this turn costs before a word comes
   // back, so the most it can overshoot is one reply.
   if (conversation.budgetUsd > 0) {
-    const spent = conversation.messages.reduce((sum, m) => sum + (m.costUsd ?? 0), 0);
+    const spent = spentOn(conversation);
     const prompt = messages.reduce((n, m) => n + estimateTokens(m.content), 0);
     const last = conversation.messages.findLast((m) => m.personaId === speaker.id && !m.isJudge);
     const ahead = promptCost(speaker.provider, speaker.model, prompt, facts.price, last) ?? 0;
@@ -149,6 +153,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   let said = { content: "", thinking: "", lookups: means.problems };
   for (const lookup of means.problems) yield { type: "lookup", data: lookup };
   const pages = new Pages();
+  let declined = false;
   const usage: Usage[] = [];
   // An empty message must never be saved: it poisons the next turn
   const events = speak(
@@ -180,6 +185,8 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
   for await (const event of events) {
     if (event.type === "usage") {
       usage.push(event.usage);
+    } else if (event.type === "stop") {
+      declined = event.reason === "refusal";
     } else if (event.type === "session") {
       sessionId = event.id;
     } else if (event.type === "source") {
@@ -196,6 +203,7 @@ export async function* runTurn(request: TurnRequest): AsyncGenerator<TurnEvent> 
     }
   }
   signal?.throwIfAborted();
+  if (!said.content.trim() && declined) throw new Error(`${speaker.name}'s model declined to answer, so nothing was saved`);
   if (!said.content.trim()) throw new Error(`${speaker.name} produced an empty turn (twice), so it was not saved`);
 
   const { content: numbered, sources } = pages.tidy(said.content, means.toolbox?.pages);

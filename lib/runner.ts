@@ -4,9 +4,11 @@ import { resolveConductor } from "@/lib/conductor";
 import { prisma } from "@/lib/db";
 import type { Run } from "@/lib/generated/prisma/client";
 import { runJudge } from "@/lib/judge";
+import { measure } from "@/lib/measure";
 import { rewind } from "@/lib/messages";
 import { OUTSIDERS } from "@/lib/outsiders";
 import { DIRECTORY, providerName } from "@/lib/providers/directory";
+import { passing } from "@/lib/providers/http";
 import { advance, type LiveTurn, type RunCommand, type RunEvent, type RunState, type RunStatus } from "@/lib/run-state";
 import { runTurn, TurnRefused } from "@/lib/turn";
 
@@ -105,10 +107,28 @@ export function subscribe(id: string, listen: (event: RunEvent) => void) {
 }
 
 // For changes made elsewhere: an edited message, a new member
-export const chatChanged = (id: string) => emit(id, { type: "changed" });
+export function chatChanged(id: string) {
+  emit(id, { type: "changed" });
+  keepMeasuring(id);
+}
 
 // A persona can be in any number of chats
 export const personaChanged = () => drivers.forEach((_, id) => chatChanged(id));
+
+// For the Dynamics page. Never awaited: a chat doesn't wait for its measurements
+function keepMeasuring(id: string, afresh = false) {
+  const read = async () => {
+    const on = await prisma.conversation.count({ where: { id, OR: [{ labelModel: { not: null } }, { embedModel: { not: null } }] } });
+    if (!on) return;
+    await measure(id, async () => {
+      const run = await row(id);
+      const apiUrls = JSON.parse(run.apiUrls);
+      const access = { ...accessFrom(environmentKeys()), ...driver(id).access };
+      return { apiKeys: keysFor(access, apiUrls), apiUrls, conductor: JSON.parse(run.conductor) };
+    }, () => emit(id, { type: "measured" }), afresh);
+  };
+  read().catch((error) => console.error(`Measuring ${id}:`, error));
+}
 
 export async function command(
   id: string,
@@ -186,6 +206,13 @@ export async function command(
         ...(settings.conductor && { conductor: settings.conductor }),
       });
       break;
+    case "measure": {
+      const { labelModel, embedModel, proposition } = cmd;
+      await update(id, settings);
+      await prisma.conversation.update({ where: { id }, data: { labelModel, embedModel, proposition: proposition && proposition.trim() } });
+      keepMeasuring(id, true);
+      break;
+    }
     case "verdict":
       claim(id);
       try {
@@ -220,8 +247,6 @@ const sleep = (d: Driver, seconds: number, seen: number) =>
     d.wake = done;
   });
 
-// Worth another go by itself: the vendor is busy, or the network blinked
-const passing = (message: string) => /\b(429|5\d\d)\b|overloaded|rate.?limit|fetch failed|timed? ?out|ECONN|terminated/i.test(message);
 const RETRY_AFTER = [5, 20, 60];
 
 function drive(id: string) {
@@ -357,7 +382,7 @@ async function turn(id: string, run: Run, signal: AbortSignal) {
         const { personaId, content, message } = event.data;
         d.live = null;
         emit(id, { type: "spoke", data: { personaId, content, message } });
-        emit(id, { type: "changed" });
+        chatChanged(id);
         // Used up now that the turn is safely saved. Anything newer was
         // written while they were talking, and is for next time.
         const { whispers, nextSpeakerId } = await row(id);
@@ -389,11 +414,10 @@ async function judge(id: string, final: boolean, signal: AbortSignal) {
   const d = driver(id);
   const run = await row(id);
   const apiUrls = JSON.parse(run.apiUrls);
-  const { localThinking } = resolveConductor(JSON.parse(run.conductor));
   d.judging = true;
   emit(id, { type: "state", data: await stateOf(id) });
   try {
-    await runJudge({ conversationId: id, apiKeys: keysFor(d.access, apiUrls), apiUrls, final, localThinking, signal });
+    await runJudge({ conversationId: id, apiKeys: keysFor(d.access, apiUrls), apiUrls, final, conductor: JSON.parse(run.conductor), signal });
     emit(id, { type: "changed" });
   } catch (error) {
     // A judge that can't make sense isn't worth stopping the chat for

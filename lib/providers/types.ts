@@ -47,6 +47,7 @@ export interface ChatConfig {
   webSearch?: boolean; // may use the vendor's own web search before answering
   toolbox?: Toolbox; // tools our server runs for it
   servers?: McpServer[]; // MCP servers for agent personas, which connect to them by themselves
+  format?: { name: string; schema: object }; // answer with JSON of this shape. Use askForJson(), which checks it
   signal?: AbortSignal;
 }
 
@@ -74,7 +75,12 @@ export type ChatEvent =
   | { type: "session"; id: string }
   | { type: "source"; source: Source; seen?: boolean } // seen: looked at, and only a source if the reply links to it
   | { type: "lookup"; lookup: Lookup } // sent again, with the same id, when its status changes
-  | { type: "aside" }; // the text so far was said on the way to a lookup, and isn't the reply
+  | { type: "aside" } // the text so far was said on the way to a lookup, and isn't the reply
+  | { type: "stop"; reason: StopReason };
+
+// Why it stopped: it was finished, ran out of tokens, declined to answer, or
+// couldn't keep to the format
+export type StopReason = "end" | "length" | "refusal" | "schema";
 
 export interface AIProvider {
   name: string;

@@ -1,5 +1,6 @@
 // The Responses API, spoken by OpenAI, X.AI and OpenClaw.
 import { parseArgs, Talk } from "../tools";
+import { responsesFormat, steppingDown } from "./format";
 import { Fallback, noWebSearch, postJson, readJsonStream, splitSystem, withInstruction } from "./http";
 import { ChatConfig, ChatEvent, ChatMessage } from "./types";
 
@@ -27,6 +28,7 @@ export async function* streamResponses(
           ...(system && { instructions: system }),
           input: rest.map((m) => ({ type: "message", role: m.role, content: m.content })),
         }),
+    ...responsesFormat(config.format),
     stream: true,
     ...extra,
     ...(searches && searches.extra),
@@ -51,7 +53,14 @@ export async function* streamResponses(
   for (let step = 1; ; step++) {
     const res = await postJson(name, url, headers, body, {
       signal: config.signal,
-      fallbacks: step === 1 ? [...(searches ? [without] : []), ...fallbacks] : [],
+      fallbacks: step > 1 ? [] : [
+        ...steppingDown(
+          (b) => { if (b.text) b.text.format = { type: "json_object" }; },
+          (b) => { delete b.text; }
+        ),
+        ...(searches ? [without] : []),
+        ...fallbacks,
+      ],
     });
     if (step === 1 && searches && !body.tools?.includes(searches.tool)) yield noWebSearch;
 
@@ -77,6 +86,7 @@ class Reply {
   async *read(res: Response): AsyncGenerator<ChatEvent, any[]> {
     const commentary = new Set<string>(); // ids of messages that are notes to itself
     let searches = 0;
+    let refused = false;
     for await (const json of readJsonStream(res)) {
       switch (json.type) {
         case "response.output_text.delta":
@@ -86,6 +96,9 @@ class Reply {
             this.talk.said += json.delta;
             yield { type: "text", text: json.delta };
           }
+          break;
+        case "response.refusal.delta":
+          refused = true;
           break;
         case "response.reasoning_summary_part.added":
           if (this.summaries++) yield { type: "thinking", text: "\n\n" };
@@ -125,6 +138,9 @@ class Reply {
           break;
         case "response.incomplete": // hit the output token limit: keep what was said
         case "response.completed": {
+          const why = json.response?.incomplete_details?.reason;
+          refused ||= why === "content_filter";
+          yield { type: "stop", reason: refused ? "refusal" : why === "max_output_tokens" ? "length" : "end" };
           const u = json.response?.usage;
           if (u) {
             const d = u.input_tokens_details;
